@@ -70,6 +70,8 @@ def update_document(doc_id: str, doc_in: KnowledgeDocumentUpdate, current_user=D
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     data = doc_in.model_dump(exclude_unset=True)
+    if data.get("status") == "APPROVED" and (current_user.role.name if current_user.role else None) != "Administrator":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only Administrators may approve documents")
     if data.get("status") == "APPROVED":
         from datetime import datetime, timezone
         doc.approved_by_id = current_user.id

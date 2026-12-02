@@ -146,6 +146,7 @@ class TicketOut(TicketBase):
     first_response_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
     closed_at: Optional[datetime] = None
+    status: Optional[TicketStatusOut] = None
     source: str
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

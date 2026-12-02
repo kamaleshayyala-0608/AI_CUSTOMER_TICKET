@@ -26,17 +26,33 @@ interface Ticket {
 
 export default function PortalDashboard() {
   const { user } = useAuth();
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [filteredTickets, setFilteredTickets] = useState<Ticket[]>([]);
-  const [statusFilter, setStatusFilter] = useState<TicketStatus>('All');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [newTicket, setNewTicket] = useState({ subject: '', category: '', priority: 'Medium', description: '' });
+const [tickets, setTickets] = useState<Ticket[]>([]);
+const [filteredTickets, setFilteredTickets] = useState<Ticket[]>([]);
+const [statusFilter, setStatusFilter] = useState<TicketStatus>('All');
+const [searchQuery, setSearchQuery] = useState('');
+const [loading, setLoading] = useState(true);
+const [lookups, setLookups] = useState<{ categories: any[]; priorities: any[]; statuses: any[] }>({ categories: [], priorities: [], statuses: [] });
+const [createModalOpen, setCreateModalOpen] = useState(false);
+const [newTicket, setNewTicket] = useState({ subject: '', category_id: '', priority_id: '', description: '' });
 
-  useEffect(() => {
-    loadTickets();
-  }, []);
+const STATUS_LABEL_TO_NAME: Record<TicketStatus, string> = {
+  All: '',
+  Open: 'NEW',
+  'In Progress': 'IN_PROGRESS',
+  Resolved: 'RESOLVED',
+};
+
+useEffect(() => {
+  loadTickets();
+}, []);
+
+useEffect(() => {
+  let mounted = true;
+  ticketService.lookups().then((res) => {
+    if (mounted) setLookups(res.data);
+  }).catch(() => toast.error('Failed to load ticket options'));
+  return () => { mounted = false; };
+}, []);
 
   const loadTickets = useCallback(async () => {
     setLoading(true);
@@ -55,9 +71,10 @@ export default function PortalDashboard() {
   const applyFilters = useCallback((data: Ticket[]) => {
     let result = data;
     if (statusFilter !== 'All') {
+      const target = STATUS_LABEL_TO_NAME[statusFilter];
       result = result.filter((t) => {
         const statusName = typeof t.status === 'string' ? t.status : t.status?.name;
-        return statusName?.toUpperCase() === statusFilter.toUpperCase();
+        return statusName?.toUpperCase() === target?.toUpperCase();
       });
     }
     if (searchQuery.trim()) {
@@ -94,9 +111,9 @@ export default function PortalDashboard() {
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-       await ticketService.create({ subject: newTicket.subject, description: newTicket.description });
+      await ticketService.create({ subject: newTicket.subject, description: newTicket.description, category_id: newTicket.category_id, priority_id: newTicket.priority_id });
       setCreateModalOpen(false);
-      setNewTicket({ subject: '', category: '', priority: 'Medium', description: '' });
+      setNewTicket({ subject: '', category_id: '', priority_id: '', description: '' });
       toast.success('Ticket created successfully');
       loadTickets();
     } catch (e) {
@@ -330,26 +347,29 @@ export default function PortalDashboard() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
-              <input
-                type="text"
+              <select
                 className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] outline-none"
-                value={newTicket.category}
-                onChange={(e) => setNewTicket({ ...newTicket, category: e.target.value })}
-                placeholder="e.g. Billing, Technical, Account"
-              />
+                value={newTicket.category_id}
+                onChange={(e) => setNewTicket({ ...newTicket, category_id: e.target.value })}
+              >
+                <option value="">Select category</option>
+                {lookups.categories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Priority</label>
                 <select
                   className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB] outline-none"
-                  value={newTicket.priority}
-                  onChange={(e) => setNewTicket({ ...newTicket, priority: e.target.value })}
+                  value={newTicket.priority_id}
+                  onChange={(e) => setNewTicket({ ...newTicket, priority_id: e.target.value })}
                 >
-                  <option value="Low">Low</option>
-                  <option value="Medium">Medium</option>
-                  <option value="High">High</option>
-                  <option value="Critical">Critical</option>
+                  <option value="">Select priority</option>
+                  {lookups.priorities.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
                 </select>
               </div>
             </div>

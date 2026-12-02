@@ -6,13 +6,13 @@ from app.services.ticket_service import TicketService
 
 def test_ticket_number_generation():
     db = MagicMock()
-    db.query.return_value.order_by.return_value.first.return_value = None
+    # No existing tickets -> CS-100001
+    db.query.return_value.all.return_value = []
     svc = TicketService(db)
     assert svc.generate_ticket_number() == "CS-100001"
 
-    last = MagicMock()
-    last.ticket_number = "CS-100005"
-    db.query.return_value.order_by.return_value.first.return_value = last
+    # Existing max CS-100005 -> CS-100006
+    db.query.return_value.all.return_value = [("CS-100005",)]
     assert svc.generate_ticket_number() == "CS-100006"
 
 

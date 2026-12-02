@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
+import uuid
 
 
 class KnowledgeDocumentBase(BaseModel):
@@ -26,12 +27,12 @@ class KnowledgeDocumentUpdate(BaseModel):
 
 
 class KnowledgeDocumentOut(KnowledgeDocumentBase):
-    id: str
+    id: uuid.UUID
     file_path: Optional[str] = None
     mime_type: Optional[str] = None
     file_size: Optional[int] = None
-    created_by_id: Optional[str] = None
-    approved_by_id: Optional[str] = None
+    created_by_id: Optional[uuid.UUID] = None
+    approved_by_id: Optional[uuid.UUID] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     approved_at: Optional[datetime] = None

@@ -49,3 +49,6 @@ class SLARecordRepository:
 
     def get_by_status(self, status: str) -> List[SLARecord]:
         return self.db.query(SLARecord).filter(SLARecord.sla_status == status).all()
+
+    def get_all(self, skip: int = 0, limit: int = 10000) -> List[SLARecord]:
+        return self.db.query(SLARecord).offset(skip).limit(limit).all()

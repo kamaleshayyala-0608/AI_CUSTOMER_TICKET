@@ -1,6 +1,7 @@
 import api from './api';
 
 export const ticketService = {
+  lookups: () => api.get('/tickets/meta/lookups'),
   list: (params: any) => api.get('/tickets', { params }),
   create: (data: any) => api.post('/tickets', data),
   get: (id: string) => api.get(`/tickets/${id}`),

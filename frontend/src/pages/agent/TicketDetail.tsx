@@ -12,12 +12,16 @@ export default function AgentTicketDetail() {
   const [loading, setLoading] = useState(true);
   const [comment, setComment] = useState('');
   const [internal, setInternal] = useState(true);
+  const [lookups, setLookups] = useState<any>(null);
 
   useEffect(() => { if (id) load(); }, [id]);
   async function load() {
     setLoading(true);
-    try { setTicket((await ticketService.get(id!)).data); }
-    catch { toast.error('Failed to load'); }
+    try {
+      setTicket((await ticketService.get(id!)).data);
+      const res = await ticketService.lookups();
+      setLookups(res.data);
+    } catch { toast.error('Failed to load'); }
     finally { setLoading(false); }
   }
   async function addComment() {
@@ -29,6 +33,8 @@ export default function AgentTicketDetail() {
     try { await ticketService.changeStatus(id!, statusId); load(); toast.success('Status updated'); }
     catch { toast.error('Failed'); }
   }
+
+  const statusIdByName = lookups?.statuses?.reduce((acc: any, s: any) => { acc[s.name] = s.id; return acc; }, {}) || {};
 
   const statusColor: Record<string, string> = {
     NEW: 'bg-blue-100 text-blue-800', ASSIGNED: 'bg-indigo-100 text-indigo-800',
@@ -48,10 +54,10 @@ export default function AgentTicketDetail() {
         </div>
         <div className="flex gap-2">
           <Badge className={statusColor[ticket.status?.name || '']}>{ticket.status?.name}</Badge>
-          {ticket.status?.name !== 'RESOLVED' && (
-            <Button size="sm" onClick={() => changeStatus(ticket.status?.name === 'RESOLVED' ? '' : '')}>
-              {ticket.status?.name === 'RESOLVED' ? 'Reopen' : 'Resolve'}
-            </Button>
+          {ticket.status?.name === 'RESOLVED' ? (
+            <Button size="sm" onClick={() => changeStatus(statusIdByName['REOPENED'] || '')}>Reopen</Button>
+          ) : (
+            <Button size="sm" onClick={() => changeStatus(statusIdByName['RESOLVED'] || '')}>Resolve</Button>
           )}
         </div>
       </div>
@@ -101,7 +107,7 @@ export default function AgentTicketDetail() {
         <div className="space-y-3">
           <h2 className="font-semibold text-gray-900">Change Status</h2>
           {['NEW', 'ASSIGNED', 'IN_PROGRESS', 'PENDING', 'RESOLVED', 'CLOSED'].map((s) => (
-            <Button key={s} size="sm" variant="outline" className="w-full" onClick={() => changeStatus(s)}>{s}</Button>
+            <Button key={s} size="sm" variant="outline" className="w-full" onClick={() => changeStatus(statusIdByName[s] || '')}>{s}</Button>
           ))}
         </div>
       </div>

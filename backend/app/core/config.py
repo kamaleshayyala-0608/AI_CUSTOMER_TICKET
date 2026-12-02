@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     BACKEND_URL: str = "http://localhost:8000"
     N8N_WEBHOOK_BASE_URL: str = ""
+    N8N_WEBHOOK_SECRET: str = ""
+    N8N_API_KEY: str = ""
     MAX_UPLOAD_SIZE_MB: int = 10
     UPLOAD_DIR: str = "backend/uploads"
     GROQ_MODEL: str = "llama-3.1-8b-instant"
@@ -24,6 +26,8 @@ class Settings(BaseSettings):
     POWERBI_CLIENT_ID: str = ""
     POWERBI_CLIENT_SECRET: str = ""
     POWERBI_EMBED_URL: str = ""
+    POWERBI_DATASET_ID: str = ""
+    POWERBI_REPORT_ID: str = ""
 
     class Config:
         env_file = ".env"

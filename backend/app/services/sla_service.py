@@ -4,7 +4,8 @@ from typing import List, Dict, Any
 from app.repositories.sla import SLARecordRepository, SLARuleRepository
 from app.repositories.ticket import TicketRepository
 from app.repositories.ai import AIConversationRepository, AIFeedbackRepository, AIMessageRepository
-from app.models import SLARecord, Ticket, AIConversation, AIFeedback, AIMessage
+from app.models import SLARecord, Ticket, AIConversation, AIFeedback, AIMessage, Agent
+from app.services.webhook_service import WebhookService
 
 
 class SLAService:
@@ -42,18 +43,36 @@ class SLAService:
         elif record.breach_at:
             status = "BREACHED"
         else:
-            if record.resolution_deadline and now > record.resolution_deadline:
+            resolution_deadline = record.resolution_deadline
+            # SQLite stores timezone-aware datetimes as naive; normalize for comparison.
+            if resolution_deadline is not None and resolution_deadline.tzinfo is None:
+                resolution_deadline = resolution_deadline.replace(tzinfo=timezone.utc)
+            if resolution_deadline and now > resolution_deadline:
                 status = "BREACHED"
                 record.breach_at = now
-            elif record.resolution_deadline:
+            elif resolution_deadline:
                 rule = self.sla_rule_repo.get_by_id(record.sla_rule_id) if record.sla_rule_id else None
                 threshold = rule.escalation_threshold_minutes if rule else 60
-                remaining = record.resolution_deadline - now
+                remaining = resolution_deadline - now
                 if remaining <= timedelta(minutes=threshold):
                     status = "AT_RISK"
+        previous = record.sla_status
         record.sla_status = status
         ticket.sla_status = status
         self.db.commit()
+
+        # Emit n8n webhooks on status transitions
+        if status != previous:
+            agent = None
+            if ticket.assigned_agent_id:
+                agent = self.db.query(Agent).filter(
+                    Agent.id == ticket.assigned_agent_id
+                ).first()
+            webhook = WebhookService()
+            if status == "AT_RISK":
+                webhook.sla_at_risk(ticket, agent)
+            elif status == "BREACHED":
+                webhook.sla_breached(ticket, agent)
         return status
 
     def get_at_risk(self) -> List[SLARecord]:

@@ -2,6 +2,9 @@ import math
 from typing import List, Dict, Any, Optional, Tuple
 from uuid import UUID
 
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import select
+
 from app.services.embedding_service import EmbeddingService
 from app.repositories.knowledge import KnowledgeDocumentRepository, KnowledgeChunkRepository
 from app.models import KnowledgeDocument, KnowledgeChunk
@@ -15,6 +18,70 @@ class RAGService:
         self.doc_repo = KnowledgeDocumentRepository(self.db)
         self.chunk_repo = KnowledgeChunkRepository(self.db)
 
+    def _pgvector_available(self) -> bool:
+        return self.db.bind.dialect.name != "sqlite"
+
+    def semantic_search(self, query: str, limit: int = 5, threshold: float = 0.3) -> List[Dict[str, Any]]:
+        """Retrieve relevant chunks from APPROVED knowledge documents only, using pgvector cosine distance in SQL."""
+        query_embedding = self.embedding.embed(query)
+        if self._pgvector_available():
+            rows = (
+                self.db.query(
+                    KnowledgeChunk,
+                    KnowledgeChunk.embedding.op("<=>")(query_embedding).label("distance"),
+                )
+                .join(KnowledgeDocument, KnowledgeChunk.document_id == KnowledgeDocument.id)
+                .filter(KnowledgeDocument.status == "APPROVED")
+                .filter(KnowledgeChunk.embedding.is_not(None))
+                .order_by("distance")
+                .limit(limit)
+                .all()
+            )
+
+            results = []
+            for chunk, distance in rows:
+                similarity = 1.0 - float(distance)
+                if similarity < threshold:
+                    continue
+                doc = self.doc_repo.get_by_id(chunk.document_id)
+                results.append({
+                    "content": chunk.content,
+                    "document_id": str(chunk.document_id),
+                    "document_title": doc.title if doc else "",
+                    "category": doc.category if doc else None,
+                    "similarity": round(similarity, 4),
+                    "chunk_index": chunk.chunk_index,
+                    "metadata": chunk.metadata_,
+                })
+            return results
+
+        # SQLite fallback: cosine similarity in Python (tests only; production uses pgvector)
+        approved_docs = self.doc_repo.get_approved()
+        if not approved_docs:
+            return []
+        approved_ids = [d.id for d in approved_docs]
+        chunks = self.db.query(KnowledgeChunk).filter(
+            KnowledgeChunk.document_id.in_(approved_ids),
+            KnowledgeChunk.embedding.is_not(None),
+        ).all()
+        results = []
+        for chunk in chunks:
+            sim = self._cosine_similarity(query_embedding, chunk.embedding)
+            if sim < threshold:
+                continue
+            doc = self.doc_repo.get_by_id(chunk.document_id)
+            results.append({
+                "content": chunk.content,
+                "document_id": str(chunk.document_id),
+                "document_title": doc.title if doc else "",
+                "category": doc.category if doc else None,
+                "similarity": round(sim, 4),
+                "chunk_index": chunk.chunk_index,
+                "metadata": chunk.metadata_,
+            })
+        results.sort(key=lambda x: x["similarity"], reverse=True)
+        return results[:limit]
+
     def _cosine_similarity(self, a: List[float], b: List[float]) -> float:
         if not a or not b or len(a) != len(b):
             return 0.0
@@ -24,39 +91,6 @@ class RAGService:
         if na == 0 or nb == 0:
             return 0.0
         return dot / (na * nb)
-
-    def semantic_search(self, query: str, limit: int = 5, threshold: float = 0.3) -> List[Dict[str, Any]]:
-        """Retrieve relevant chunks from APPROVED knowledge documents only."""
-        query_embedding = self.embedding.embed(query)
-        approved_docs = self.doc_repo.get_approved()
-        if not approved_docs:
-            return []
-
-        approved_ids = [d.id for d in approved_docs]
-        chunks = self.db.query(KnowledgeChunk).filter(
-            KnowledgeChunk.document_id.in_(approved_ids)
-        ).all()
-
-        results = []
-        for chunk in chunks:
-            if chunk.embedding:
-                sim = self._cosine_similarity(query_embedding, chunk.embedding)
-            else:
-                sim = 0.0
-            if sim >= threshold:
-                doc = self.doc_repo.get_by_id(chunk.document_id)
-                results.append({
-                    "content": chunk.content,
-                    "document_id": str(chunk.document_id),
-                    "document_title": doc.title if doc else "",
-                    "category": doc.category if doc else None,
-                    "similarity": round(sim, 4),
-                    "chunk_index": chunk.chunk_index,
-                    "metadata": chunk.metadata_,
-                })
-
-        results.sort(key=lambda x: x["similarity"], reverse=True)
-        return results[:limit]
 
     def ingest_document(self, document: KnowledgeDocument, content: str, chunk_size: int = 500):
         """Chunk text, embed, and store chunks for a knowledge document."""
@@ -74,7 +108,7 @@ class RAGService:
             self.chunk_repo.create(chunk)
         return len(chunks)
 
-    def _chunk_text(self, text: str, chunk_size: int) -> List[str]:
+    def _chunk_text(self, text: str, chunk_size: int = 500) -> List[str]:
         if not text:
             return []
         words = text.split()

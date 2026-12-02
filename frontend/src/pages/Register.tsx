@@ -49,9 +49,6 @@ export default function RegisterPage() {
             <select className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:ring-2 focus:ring-primary focus:border-primary outline-none" value={data.role_id} onChange={(e) => setData({ ...data, role_id: e.target.value })}>
               <option value="">Select role</option>
               <option value="customer">Customer</option>
-              <option value="agent">Agent</option>
-              <option value="administrator">Administrator</option>
-              <option value="manager">Manager</option>
             </select>
           </div>
           <Button type="submit" className="w-full" disabled={loading || !data.role_id}>

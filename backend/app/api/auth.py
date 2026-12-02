@@ -1,6 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import create_access_token, get_current_user, require_role
@@ -31,34 +30,22 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
     repo = UserRepository(db)
     if repo.get_by_email(user_in.email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
-    role = None
-    if user_in.role_id:
-        role = db.query(Role).filter(func.lower(Role.name) == func.lower(user_in.role_id)).first()
-        if not role:
-            try:
-                role = db.query(Role).filter(Role.id == user_in.role_id).first()
-            except Exception:
-                role = None
+    # Self-registration always creates a Customer; ignore any client-supplied role.
+    role = db.query(Role).filter(Role.name == "Customer").first()
+    if not role:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Customer role not configured")
     user = User(
         email=user_in.email,
         password_hash=hash_password(user_in.password),
         full_name=user_in.full_name,
-        role_id=role.id if role else user_in.role_id,
+        role_id=role.id,
     )
     created = repo.create(user)
-    if role:
-        display_name = user_in.full_name or user_in.email
-        if role.name == "Customer":
-            CustomerRepository(db).create(Customer(
-                user_id=created.id, name=display_name, email=user_in.email,
-                account_status="active",
-            ))
-        elif role.name == "Agent":
-            db.add(Agent(
-                user_id=created.id, name=display_name, email=user_in.email,
-                is_available=True, max_concurrent_tickets=5,
-            ))
-            db.commit()
+    display_name = user_in.full_name or user_in.email
+    CustomerRepository(db).create(Customer(
+        user_id=created.id, name=display_name, email=user_in.email,
+        account_status="active",
+    ))
     return created
 
 

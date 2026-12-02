@@ -1,9 +1,11 @@
 import httpx
 import logging
+import uuid
 from typing import List, Dict, Any, Optional
 
 from app.core.config import settings
 from app.services.rag_service import RAGService
+from app.repositories.ai import AIMessageRepository
 
 logger = logging.getLogger("css.ai")
 
@@ -45,10 +47,18 @@ If no relevant knowledge is retrieved, state that you could not find relevant in
 
         prompt = self.SYSTEM_PROMPT.format(knowledge=knowledge_text)
 
-        messages = [
+        messages: List[Dict[str, str]] = [
             {"role": "system", "content": prompt},
-            {"role": "user", "content": message},
         ]
+
+        # Include recent conversation history (last 8 messages)
+        if conversation_id:
+            history = AIMessageRepository(self.db).get_by_conversation(uuid.UUID(conversation_id))
+            history = history[-8:]
+            for msg in history:
+                messages.append({"role": msg.role, "content": msg.content})
+
+        messages.append({"role": "user", "content": message})
 
         answer = await self._call_groq(messages)
 

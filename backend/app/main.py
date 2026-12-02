@@ -9,6 +9,12 @@ app = FastAPI(
     version="1.0.0",
 )
 
+if settings.APP_ENV != "development" and settings.JWT_SECRET == "CHANGE_ME_IN_PRODUCTION":
+    raise RuntimeError(
+        "Refusing to start: JWT_SECRET is still the default placeholder. "
+        "Set JWT_SECRET in the environment when APP_ENV is not development."
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.FRONTEND_URL, "http://localhost:5173", "http://localhost:5174"],

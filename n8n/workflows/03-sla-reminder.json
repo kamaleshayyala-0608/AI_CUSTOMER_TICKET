@@ -12,7 +12,7 @@
     },
     {
       "parameters": {
-        "url": "={{$env.BACKEND_URL}}/sla/evaluate",
+        "url": "={{$env.BACKEND_URL}}/api/sla/evaluate-service",
         "method": "POST",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpBearerAuth",

@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Optional, List
 from sqlalchemy import String, Text, Boolean, Integer, DateTime, ForeignKey, BigInteger, func, Index
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -198,9 +199,8 @@ class TicketAttachment(Base):
     original_filename: Mapped[str] = mapped_column(String(500), nullable=False)
     stored_filename: Mapped[str] = mapped_column(String(500), nullable=False)
     file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
-    mime_type: Mapped[Optional[str]] = mapped_column(postgresql.UUID(as_uuid=True), nullable=True)
+    mime_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     file_size: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
-    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     ticket: Mapped["Ticket"] = relationship(back_populates="attachments")
 
@@ -261,12 +261,12 @@ class KnowledgeDocument(Base):
     id: Mapped[uuid.UUID] = mapped_column(postgresql.UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     content: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    category: Mapped[Optional[str]] = mapped_column(postgresql.UUID(as_uuid=True), nullable=True)
-    document_type: Mapped[Optional[str]] = mapped_column(postgresql.UUID(as_uuid=True), nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    document_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(String(50), nullable=False)
     version: Mapped[str] = mapped_column(String(20), default="1.0", server_default="1.0")
     file_path: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
-    mime_type: Mapped[Optional[str]] = mapped_column(postgresql.UUID(as_uuid=True), nullable=True)
+    mime_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     file_size: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     created_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -286,7 +286,7 @@ class KnowledgeChunk(Base):
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("knowledge_documents.id", ondelete="CASCADE"), nullable=False, index=True)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[Optional[list]] = mapped_column(Text, nullable=True)
+    embedding: Mapped[Optional[list]] = mapped_column(Vector(384), nullable=True)
     metadata_: Mapped[Optional[dict]] = mapped_column(postgresql.JSONB(astext_type=Text), nullable=True, name="metadata")
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

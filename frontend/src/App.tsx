@@ -21,6 +21,7 @@ import AdminRoles from '@/pages/admin/Roles';
 import AdminKnowledge from '@/pages/admin/Knowledge';
 import AdminSLA from '@/pages/admin/SLA';
 import AdminAuditLogs from '@/pages/admin/AuditLogs';
+import UnauthorizedPage from '@/pages/Unauthorized';
 
 import { AuthProvider } from '@/contexts/AuthContext';
 
@@ -54,6 +55,10 @@ const router = createBrowserRouter([
   {
     path: '/register',
     element: <AuthLayout><RegisterPage /></AuthLayout>,
+  },
+  {
+    path: '/unauthorized',
+    element: <UnauthorizedPage />,
   },
 ]);
 

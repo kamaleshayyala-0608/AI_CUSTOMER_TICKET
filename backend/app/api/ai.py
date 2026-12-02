@@ -8,7 +8,7 @@ from app.core.security import get_current_user, require_role
 from app.repositories.ai import AIConversationRepository, AIMessageRepository, AIFeedbackRepository
 from app.repositories.customer import CustomerRepository
 from app.repositories.ticket import TicketRepository
-from app.models import AIConversation, AIMessage, AIFeedback
+from app.models import AIConversation, AIMessage, AIFeedback, TicketCategory, TicketPriority
 from app.services.ai_service import AIService
 from app.services.rag_service import RAGService
 from app.services.ticket_service import TicketService
@@ -82,6 +82,14 @@ def list_conversations(current_user=Depends(get_current_user), db: Session = Dep
 @router.get("/conversations/{conv_id}/messages", response_model=List[MessageOut],
             dependencies=[Depends(require_role(["Administrator", "Manager", "Agent", "Customer"]))])
 def get_messages(conv_id: str, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    conversation = AIConversationRepository(db).get_by_id(uuid.UUID(conv_id))
+    if not conversation:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    role_name = current_user.role.name if current_user.role else None
+    if role_name == "Customer":
+        customer = CustomerRepository(db).get_by_user_id(current_user.id)
+        if not customer or conversation.customer_id != customer.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your conversation")
     msgs = AIMessageRepository(db).get_by_conversation(uuid.UUID(conv_id))
     return [MessageOut(**m.__dict__) for m in msgs]
 
@@ -124,8 +132,11 @@ def submit_ticket_from_ai(draft: TicketDraftFromAI, current_user=Depends(get_cur
     customer = CustomerRepository(db).get_by_user_id(current_user.id)
     if not customer:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer profile not found")
+    category = db.query(TicketCategory).filter(TicketCategory.name == draft.suggested_category).first() if draft.suggested_category else None
+    priority = db.query(TicketPriority).filter(TicketPriority.name == draft.suggested_priority).first() if draft.suggested_priority else None
     ticket_in = TicketCreate(subject=draft.subject, description=draft.description,
-                             category_id=None, priority_id=None)
+                             category_id=str(category.id) if category else None,
+                             priority_id=str(priority.id) if priority else None)
     service = TicketService(db)
     ticket = service.create_ticket(
         customer.id, ticket_in.model_dump(),

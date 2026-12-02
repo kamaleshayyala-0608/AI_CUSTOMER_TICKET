@@ -12,7 +12,7 @@
     },
     {
       "parameters": {
-        "url": "={{$env.BACKEND_URL}}/reports/dashboard",
+        "url": "={{$env.BACKEND_URL}}/api/reports/dashboard",
         "method": "GET",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpBearerAuth",

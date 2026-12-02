@@ -3,7 +3,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, UploadFile, File
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -11,6 +11,7 @@ from app.core.security import get_current_user, require_role
 from app.core.config import settings
 from app.services.ticket_service import TicketService
 from app.services.notification_service import NotificationService
+from app.services.webhook_service import WebhookService
 from app.services.file_service import validate_upload, save_upload
 from app.repositories.ticket import TicketRepository
 from app.repositories.customer import CustomerRepository
@@ -20,7 +21,7 @@ from app.repositories.ticket_related import (
     TicketCommentRepository, TicketAttachmentRepository,
     TicketAssignmentRepository, TicketStatusHistoryRepository,
 )
-from app.models import Ticket, TicketComment, TicketAttachment, TicketStatus, TicketAssignment, TicketStatusHistory, User, Customer, Agent
+from app.models import Ticket, TicketComment, TicketAttachment, TicketStatus, TicketAssignment, TicketStatusHistory, User, Customer, Agent, TicketCategory, TicketPriority
 from app.schemas.tickets import (
     TicketCreate, TicketOut, TicketUpdate, TicketCommentCreate, TicketCommentOut,
     TicketAttachmentOut, TicketAssign, TicketStatusChange,
@@ -34,17 +35,27 @@ def _ts(db: Session) -> TicketService:
     return TicketService(db)
 
 
+def _enforce_agent_ticket_scope(ticket, current_user):
+    role_name = current_user.role.name if current_user.role else None
+    if role_name == "Agent":
+        agent_id = current_user.agent.id if current_user.agent else None
+        if ticket.assigned_agent_id not in (agent_id, None):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your ticket")
+
+
 @router.post("/", response_model=TicketOut, status_code=status.HTTP_201_CREATED)
 def create_ticket(
     ticket_in: TicketCreate,
     current_user=Depends(get_current_user),
     db: Session = Depends(get_db),
+    background_tasks: BackgroundTasks = None,
 ):
     customer = CustomerRepository(db).get_by_user_id(current_user.id)
     if not customer:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer profile not found")
     ticket = _ts(db).create_ticket(customer.id, ticket_in.model_dump())
     NotificationService(db).notify_ticket_created(ticket, customer)
+    WebhookService(background_tasks).ticket_created(ticket, customer)
     return ticket
 
 
@@ -98,6 +109,18 @@ def list_tickets(
     }
 
 
+@router.get("/meta/lookups", response_model=dict)
+def ticket_lookups(db: Session = Depends(get_db)):
+    categories = db.query(TicketCategory).order_by(TicketCategory.name).all()
+    priorities = db.query(TicketPriority).order_by(TicketPriority.name).all()
+    statuses = db.query(TicketStatus).order_by(TicketStatus.name).all()
+    return {
+        "categories": [{"id": str(c.id), "name": c.name} for c in categories],
+        "priorities": [{"id": str(p.id), "name": p.name} for p in priorities],
+        "statuses": [{"id": str(s.id), "name": s.name} for s in statuses],
+    }
+
+
 @router.get("/{ticket_id}", response_model=TicketOut)
 def get_ticket(ticket_id: str, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     repo = TicketRepository(db)
@@ -111,19 +134,22 @@ def get_ticket(ticket_id: str, current_user=Depends(get_current_user), db: Sessi
     return ticket
 
 
-@router.patch("/{ticket_id}", response_model=TicketOut)
+@router.patch("/{ticket_id}", response_model=TicketOut,
+              dependencies=[Depends(require_role(["Agent", "Manager", "Administrator"]))])
 def update_ticket(ticket_id: str, ticket_in: TicketUpdate, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     repo = TicketRepository(db)
     ticket = repo.get_by_id(uuid.UUID(ticket_id))
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    _enforce_agent_ticket_scope(ticket, current_user)
     for field, value in ticket_in.model_dump(exclude_unset=True).items():
         setattr(ticket, field, value)
     return repo.update(ticket)
 
 
-@router.post("/{ticket_id}/assign")
-def assign_ticket(ticket_id: str, assign: TicketAssign, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+@router.post("/{ticket_id}/assign",
+             dependencies=[Depends(require_role(["Administrator", "Manager"]))])
+def assign_ticket(ticket_id: str, assign: TicketAssign, current_user=Depends(get_current_user), db: Session = Depends(get_db), background_tasks: BackgroundTasks = None):
     repo = TicketRepository(db)
     ticket = repo.get_by_id(uuid.UUID(ticket_id))
     if not ticket:
@@ -142,20 +168,27 @@ def assign_ticket(ticket_id: str, assign: TicketAssign, current_user=Depends(get
     customer = CustomerRepository(db).get_by_id(ticket.customer_id)
     if customer and agent:
         NotificationService(db).notify_ticket_assigned(ticket, agent, customer)
+        WebhookService(background_tasks).ticket_assigned(ticket, agent, customer, assigned_by_id=current_user.id)
     return {"message": "Ticket assigned"}
 
 
-@router.post("/{ticket_id}/status")
-def change_status(ticket_id: str, change: TicketStatusChange, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+@router.post("/{ticket_id}/status",
+             dependencies=[Depends(require_role(["Agent", "Manager", "Administrator"]))])
+def change_status(ticket_id: str, change: TicketStatusChange, current_user=Depends(get_current_user), db: Session = Depends(get_db), background_tasks: BackgroundTasks = None):
     repo = TicketRepository(db)
     ticket = repo.get_by_id(uuid.UUID(ticket_id))
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    _enforce_agent_ticket_scope(ticket, current_user)
     from_status_id = ticket.status_id
     ticket.status_id = uuid.UUID(change.status_id)
     s = db.query(TicketStatus).filter(TicketStatus.id == uuid.UUID(change.status_id)).first()
-    if s and s.name.upper() == "RESOLVED":
-        ticket.resolved_at = datetime.now(timezone.utc)
+    if s:
+        name = s.name.upper()
+        if name == "RESOLVED":
+            ticket.resolved_at = datetime.now(timezone.utc)
+        elif name == "REOPENED":
+            ticket.resolved_at = None
     repo.update(ticket)
     TicketStatusHistoryRepository(db).create(TicketStatusHistory(
         id=uuid.uuid4(), ticket_id=ticket.id, from_status_id=from_status_id,
@@ -167,6 +200,7 @@ def change_status(ticket_id: str, change: TicketStatusChange, current_user=Depen
         if customer:
             NotificationService(db).notify_ticket_resolved(ticket, customer)
             NotificationService(db).request_feedback(ticket, customer)
+            WebhookService(background_tasks).ticket_resolved(ticket, customer)
     return {"message": "Status updated"}
 
 
@@ -185,7 +219,16 @@ def add_comment(ticket_id: str, comment: TicketCommentCreate, current_user=Depen
         author_type=(current_user.role.name if current_user.role else "user"),
         content=comment.content, is_internal=comment.is_internal
     )
-    return TicketCommentRepository(db).create(c)
+    created = TicketCommentRepository(db).create(c)
+    if (
+        current_user.role
+        and current_user.role.name != "Customer"
+        and not comment.is_internal
+        and not ticket.first_response_at
+    ):
+        ticket.first_response_at = datetime.now(timezone.utc)
+        repo.update(ticket)
+    return created
 
 
 @router.get("/{ticket_id}/comments", response_model=list[TicketCommentOut])
@@ -206,7 +249,14 @@ def list_comments(ticket_id: str, current_user=Depends(get_current_user), db: Se
 
 @router.post("/{ticket_id}/attachments", response_model=TicketAttachmentOut, status_code=status.HTTP_201_CREATED)
 def upload_attachment(ticket_id: str, file: UploadFile = File(...), current_user=Depends(get_current_user), db: Session = Depends(get_db)):
-    validate_upload(file)
+    try:
+        validate_upload(file)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    max_size = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if file.size is not None and file.size > max_size:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                            detail=f"File exceeds {settings.MAX_UPLOAD_SIZE_MB} MB limit")
     repo = TicketRepository(db)
     ticket = repo.get_by_id(uuid.UUID(ticket_id))
     if not ticket:
@@ -219,6 +269,6 @@ def upload_attachment(ticket_id: str, file: UploadFile = File(...), current_user
     att = TicketAttachment(
         id=uuid.uuid4(), ticket_id=ticket.id, uploaded_by_id=current_user.id,
         original_filename=file.filename, stored_filename=os.path.basename(stored_path),
-        file_path=stored_path, mime_type=file.content_type, file_size=None
+        file_path=stored_path, mime_type=file.content_type, file_size=file.size
     )
     return TicketAttachmentRepository(db).create(att)

@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
+import uuid
 
 
 class ChatMessageRequest(BaseModel):
@@ -38,11 +39,11 @@ class ConversationOut(BaseModel):
 
 
 class MessageOut(BaseModel):
-    id: str
-    conversation_id: str
+    id: uuid.UUID
+    conversation_id: uuid.UUID
     role: str
     content: str
-    sources: List[dict] = []
+    sources: Optional[List[dict]] = None
     created_at: Optional[datetime] = None
 
     class Config:

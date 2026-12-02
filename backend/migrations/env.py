@@ -20,7 +20,7 @@ target_metadata = Base.metadata
 
 
 def get_url():
-    return os.getenv("DATABASE_URL", "postgresql+psycopg://css_user:css_password@localhost:5432/css_db")
+    return os.getenv("DATABASE_URL", "postgresql+psycopg2://css_user:css_password@localhost:5432/css_db")
 
 
 def run_migrations_offline():

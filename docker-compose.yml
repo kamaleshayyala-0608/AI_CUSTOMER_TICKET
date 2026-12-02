@@ -28,7 +28,7 @@ services:
         condition: service_healthy
     environment:
       APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://css_user:css_password@postgres:5432/css_db
+      DATABASE_URL: postgresql+psycopg2://css_user:css_password@postgres:5432/css_db
       GROQ_API_KEY: ${GROQ_API_KEY}
       JWT_SECRET: ${JWT_SECRET}
       JWT_ALGORITHM: HS256
@@ -64,19 +64,17 @@ services:
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
 
   n8n:
-    image: n8nio/n8n
+    image: n8nio/n8n:1.76.0
     container_name: css_n8n
     ports:
       - "5678:5678"
     environment:
-      N8N_BASIC_AUTH_ACTIVE: "true"
-      N8N_BASIC_AUTH_USER: admin
-      N8N_BASIC_AUTH_PASSWORD: ${N8N_ADMIN_PASSWORD:-admin}
       N8N_HOST: localhost
       N8N_PORT: 5678
       N8N_PROTOCOL: http
       NODE_ENV: production
       GENERIC_TIMEZONE: UTC
+      BACKEND_URL: http://backend:8000
     volumes:
       - n8n_data:/home/node/.n8n
     depends_on:
