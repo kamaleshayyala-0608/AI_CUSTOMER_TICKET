@@ -1,0 +1,33 @@
+{
+  "name": "Ticket Created - Customer Confirmation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-created",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "credentials": { "id": "n8n-basic-auth" }
+      },
+      "name": "FastAPI Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "to": "={{$json.customer_email}}",
+        "subject": "Ticket {{ $json.ticket_number }} created",
+        "text": "Your support ticket '{{ $json.subject }}' ({{ $json.ticket_number }}) has been created."
+      },
+      "name": "Send Confirmation Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [460, 300]
+    }
+  ],
+  "connections": {
+    "FastAPI Webhook": { "main": [[{ "node": "Send Confirmation Email", "type": "main", "index": 0 }]] }
+  }
+}

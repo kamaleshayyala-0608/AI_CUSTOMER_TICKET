@@ -1,0 +1,93 @@
+import math
+from typing import List, Dict, Any, Optional, Tuple
+from uuid import UUID
+
+from app.services.embedding_service import EmbeddingService
+from app.repositories.knowledge import KnowledgeDocumentRepository, KnowledgeChunkRepository
+from app.models import KnowledgeDocument, KnowledgeChunk
+from app.core.database import SessionLocal
+
+
+class RAGService:
+    def __init__(self, db=None, embedding_service: Optional[EmbeddingService] = None):
+        self.db = db or SessionLocal()
+        self.embedding = embedding_service or EmbeddingService()
+        self.doc_repo = KnowledgeDocumentRepository(self.db)
+        self.chunk_repo = KnowledgeChunkRepository(self.db)
+
+    def _cosine_similarity(self, a: List[float], b: List[float]) -> float:
+        if not a or not b or len(a) != len(b):
+            return 0.0
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a))
+        nb = math.sqrt(sum(y * y for y in b))
+        if na == 0 or nb == 0:
+            return 0.0
+        return dot / (na * nb)
+
+    def semantic_search(self, query: str, limit: int = 5, threshold: float = 0.3) -> List[Dict[str, Any]]:
+        """Retrieve relevant chunks from APPROVED knowledge documents only."""
+        query_embedding = self.embedding.embed(query)
+        approved_docs = self.doc_repo.get_approved()
+        if not approved_docs:
+            return []
+
+        approved_ids = [d.id for d in approved_docs]
+        chunks = self.db.query(KnowledgeChunk).filter(
+            KnowledgeChunk.document_id.in_(approved_ids)
+        ).all()
+
+        results = []
+        for chunk in chunks:
+            if chunk.embedding:
+                sim = self._cosine_similarity(query_embedding, chunk.embedding)
+            else:
+                sim = 0.0
+            if sim >= threshold:
+                doc = self.doc_repo.get_by_id(chunk.document_id)
+                results.append({
+                    "content": chunk.content,
+                    "document_id": str(chunk.document_id),
+                    "document_title": doc.title if doc else "",
+                    "category": doc.category if doc else None,
+                    "similarity": round(sim, 4),
+                    "chunk_index": chunk.chunk_index,
+                    "metadata": chunk.metadata_,
+                })
+
+        results.sort(key=lambda x: x["similarity"], reverse=True)
+        return results[:limit]
+
+    def ingest_document(self, document: KnowledgeDocument, content: str, chunk_size: int = 500):
+        """Chunk text, embed, and store chunks for a knowledge document."""
+        self.chunk_repo.delete_by_document(document.id)
+        chunks = self._chunk_text(content, chunk_size)
+        for idx, chunk_text in enumerate(chunks):
+            embedding = self.embedding.embed(chunk_text)
+            chunk = KnowledgeChunk(
+                document_id=document.id,
+                chunk_index=idx,
+                content=chunk_text,
+                embedding=embedding,
+                metadata_={"document_title": document.title, "category": document.category},
+            )
+            self.chunk_repo.create(chunk)
+        return len(chunks)
+
+    def _chunk_text(self, text: str, chunk_size: int) -> List[str]:
+        if not text:
+            return []
+        words = text.split()
+        chunks = []
+        current = []
+        current_len = 0
+        for w in words:
+            current.append(w)
+            current_len += len(w) + 1
+            if current_len >= chunk_size:
+                chunks.append(" ".join(current))
+                current = []
+                current_len = 0
+        if current:
+            chunks.append(" ".join(current))
+        return chunks

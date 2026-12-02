@@ -1,0 +1,33 @@
+{
+  "name": "SLA Breach - Escalation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sla-breach",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "credentials": { "id": "n8n-basic-auth" }
+      },
+      "name": "FastAPI Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "to": "={{$json.manager_email}}",
+        "subject": "ESCALATED: SLA breached {{ $json.ticket_number }}",
+        "text": "Ticket {{ $json.ticket_number }} has breached its SLA and requires escalation."
+      },
+      "name": "Escalate to Manager",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [460, 300]
+    }
+  ],
+  "connections": {
+    "FastAPI Webhook": { "main": [[{ "node": "Escalate to Manager", "type": "main", "index": 0 }]] }
+  }
+}

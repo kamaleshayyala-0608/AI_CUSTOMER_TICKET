@@ -1,0 +1,113 @@
+from typing import Optional, List
+from uuid import UUID
+from sqlalchemy.orm import Session
+from app.models import AIConversation, AIMessage, AIFeedback, Notification, AuditLog
+
+
+class AIConversationRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get_by_id(self, conv_id: UUID) -> Optional[AIConversation]:
+        return self.db.query(AIConversation).filter(AIConversation.id == conv_id).first()
+
+    def get_by_customer(self, customer_id: UUID, skip: int = 0, limit: int = 50) -> List[AIConversation]:
+        return (
+            self.db.query(AIConversation)
+            .filter(AIConversation.customer_id == customer_id)
+            .order_by(AIConversation.updated_at.desc())
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
+
+    def create(self, conv: AIConversation) -> AIConversation:
+        self.db.add(conv)
+        self.db.commit()
+        self.db.refresh(conv)
+        return conv
+
+    def update(self, conv: AIConversation) -> AIConversation:
+        self.db.commit()
+        self.db.refresh(conv)
+        return conv
+
+
+class AIMessageRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def get_by_conversation(self, conv_id: UUID) -> List[AIMessage]:
+        return (
+            self.db.query(AIMessage)
+            .filter(AIMessage.conversation_id == conv_id)
+            .order_by(AIMessage.created_at.asc())
+            .all()
+        )
+
+    def create(self, msg: AIMessage) -> AIMessage:
+        self.db.add(msg)
+        self.db.commit()
+        self.db.refresh(msg)
+        return msg
+
+
+class AIFeedbackRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def create(self, feedback: AIFeedback) -> AIFeedback:
+        self.db.add(feedback)
+        self.db.commit()
+        self.db.refresh(feedback)
+        return feedback
+
+
+class NotificationRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def create(self, notification: Notification) -> Notification:
+        self.db.add(notification)
+        self.db.commit()
+        self.db.refresh(notification)
+        return notification
+
+    def get_for_user(self, user_id: UUID, skip: int = 0, limit: int = 50) -> List[Notification]:
+        return (
+            self.db.query(Notification)
+            .filter(Notification.user_id == user_id)
+            .order_by(Notification.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
+
+    def mark_read(self, notification_ids: List[UUID]) -> int:
+        count = (
+            self.db.query(Notification)
+            .filter(Notification.id.in_(notification_ids))
+            .update({Notification.is_read: True}, synchronize_session=False)
+        )
+        self.db.commit()
+        return count
+
+
+class AuditLogRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def create(self, log: AuditLog) -> AuditLog:
+        self.db.add(log)
+        self.db.commit()
+        self.db.refresh(log)
+        return log
+
+    def get_all(self, skip: int = 0, limit: int = 100) -> List[AuditLog]:
+        return (
+            self.db.query(AuditLog)
+            .order_by(AuditLog.timestamp.desc())
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )

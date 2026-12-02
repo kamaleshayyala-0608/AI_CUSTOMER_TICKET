@@ -1,0 +1,43 @@
+{
+  "name": "SLA Reminder - Scheduled",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "minutes", "interval": 15 } ] }
+      },
+      "name": "Cron Trigger",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.BACKEND_URL}}/sla/evaluate",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "credentials": { "id": "n8n-api-token" }
+      },
+      "name": "Evaluate SLA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "to": "={{$json.agent_email}}",
+        "subject": "SLA at risk: {{ $json.ticket_number }}",
+        "text": "Ticket {{ $json.ticket_number }} is approaching its SLA deadline."
+      },
+      "name": "Notify At-Risk",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [680, 300]
+    }
+  ],
+  "connections": {
+    "Cron Trigger": { "main": [[{ "node": "Evaluate SLA", "type": "main", "index": 0 }]] },
+    "Evaluate SLA": { "main": [[{ "node": "Notify At-Risk", "type": "main", "index": 0 }]] }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "Scheduled Summary Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [ { "field": "hours", "interval": 24 } ] }
+      },
+      "name": "Daily Trigger",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.BACKEND_URL}}/reports/dashboard",
+        "method": "GET",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "credentials": { "id": "n8n-api-token" }
+      },
+      "name": "Fetch Metrics",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "to": "={{$env.REPORT_RECIPIENT}}",
+        "subject": "Daily Support Summary - {{ $now.format('YYYY-MM-DD') }}",
+        "text": "={{JSON.stringify($json, null, 2)}}"
+      },
+      "name": "Send Summary",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [680, 300]
+    }
+  ],
+  "connections": {
+    "Daily Trigger": { "main": [[{ "node": "Fetch Metrics", "type": "main", "index": 0 }]] },
+    "Fetch Metrics": { "main": [[{ "node": "Send Summary", "type": "main", "index": 0 }]] }
+  }
+}

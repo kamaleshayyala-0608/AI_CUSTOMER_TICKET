@@ -1,0 +1,33 @@
+{
+  "name": "Ticket Resolution - Feedback Request",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-resolved",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "credentials": { "id": "n8n-basic-auth" }
+      },
+      "name": "FastAPI Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "to": "={{$json.customer_email}}",
+        "subject": "Ticket {{ $json.ticket_number }} resolved - feedback requested",
+        "text": "Your ticket '{{ $json.subject }}' has been marked resolved. Please provide feedback."
+      },
+      "name": "Request Feedback",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [460, 300]
+    }
+  ],
+  "connections": {
+    "FastAPI Webhook": { "main": [[{ "node": "Request Feedback", "type": "main", "index": 0 }]] }
+  }
+}

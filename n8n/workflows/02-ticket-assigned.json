@@ -1,0 +1,33 @@
+{
+  "name": "Ticket Assigned - Agent Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-assigned",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "credentials": { "id": "n8n-basic-auth" }
+      },
+      "name": "FastAPI Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "to": "={{$json.agent_email}}",
+        "subject": "Ticket {{ $json.ticket_number }} assigned to you",
+        "text": "You have been assigned to ticket '{{ $json.subject }}' ({{ $json.ticket_number }})."
+      },
+      "name": "Notify Agent",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [460, 300]
+    }
+  ],
+  "connections": {
+    "FastAPI Webhook": { "main": [[{ "node": "Notify Agent", "type": "main", "index": 0 }]] }
+  }
+}
