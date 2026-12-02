@@ -1,6 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field
 from typing import Optional
 from datetime import datetime
+import uuid
 
 
 class CustomerBase(BaseModel):
@@ -21,8 +22,8 @@ class CustomerUpdate(BaseModel):
 
 
 class CustomerOut(CustomerBase):
-    id: str
-    user_id: Optional[str] = None
+    id: uuid.UUID
+    user_id: Optional[uuid.UUID] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -31,7 +32,7 @@ class CustomerOut(CustomerBase):
 
 
 class CustomerProfile(BaseModel):
-    id: str
+    id: uuid.UUID
     name: str
     email: str
     phone: Optional[str] = None

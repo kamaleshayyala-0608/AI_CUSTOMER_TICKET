@@ -26,7 +26,7 @@ class TicketService:
                 if row is not None:
                     return f"CS-{int(row)}"
             except Exception:
-                pass
+                self.db.rollback()
         # Fallback (SQLite / dev): pick the next free numeric suffix.
         try:
             rows = self.db.query(Ticket.ticket_number).all()
