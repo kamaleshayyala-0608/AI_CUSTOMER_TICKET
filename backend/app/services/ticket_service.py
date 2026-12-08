@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from app.repositories.ticket import TicketRepository
 from app.repositories.sla import SLARuleRepository, SLARecordRepository
 from app.repositories.ticket_related import TicketStatusHistoryRepository, TicketAssignmentRepository
-from app.models import Ticket, SLARecord, TicketStatus, TicketPriority, TicketStatusHistory, TicketAssignment
+from app.models import Ticket, SLARecord, TicketStatus, TicketPriority, TicketStatusHistory, TicketAssignment, Agent, User
 
 
 class TicketService:
@@ -150,3 +150,89 @@ class TicketService:
         ticket.sla_status = status
         self.db.commit()
         return status
+
+    def auto_assign_ticket(self, ticket: Ticket) -> Optional[Agent]:
+        """Intelligently assign a ticket to the best available agent.
+
+        Selection criteria (existing model fields only):
+          1. Agent is available (is_available == True) and linked to an active user.
+          2. Agent's current open ticket count < max_concurrent_tickets.
+          3. Among eligible agents, pick the one with the fewest open tickets.
+
+        Returns the assigned Agent, or None if no eligible agent is available.
+        The ticket is left unassigned in that case (caller handles manager notification).
+        """
+        now = datetime.now(timezone.utc)
+
+        # Resolve open status ids (everything except RESOLVED/CLOSED).
+        open_statuses = (
+            self.db.query(TicketStatus.id)
+            .filter(TicketStatus.is_active == True)
+            .filter(~TicketStatus.name.in_(["RESOLVED", "CLOSED"]))  # noqa: E712
+        ).all()
+        open_status_ids = [s.id for s in open_statuses]
+
+        # Eligible agents: available and linked to an active user.
+        eligible_agents = (
+            self.db.query(Agent)
+            .join(Agent.user)
+            .filter(Agent.is_available == True)  # noqa: E712
+            .filter(User.is_active == True)  # noqa: E712
+        ).all()
+
+        candidates = []
+        for agent in eligible_agents:
+            if open_status_ids:
+                open_count = (
+                    self.db.query(Ticket)
+                    .filter(Ticket.assigned_agent_id == agent.id)
+                    .filter(Ticket.status_id.in_(open_status_ids))
+                    .count()
+                )
+            else:
+                open_count = 0
+            if open_count < agent.max_concurrent_tickets:
+                candidates.append((open_count, agent))
+
+        if not candidates:
+            return None
+
+        # Sort by fewest open tickets, then by created_at for determinism.
+        candidates.sort(key=lambda x: (x[0], x[1].created_at or now))
+        _, best_agent = candidates[0]
+
+        # Persist assignment.
+        ticket.assigned_agent_id = best_agent.id
+        self.ticket_repo.update(ticket)
+
+        # Move ticket to ASSIGNED status if it is currently NEW.
+        assigned_status = (
+            self.db.query(TicketStatus)
+            .filter(TicketStatus.name == "ASSIGNED")
+            .first()
+        )
+        if assigned_status and ticket.status_id != assigned_status.id:
+            from_status_id = ticket.status_id
+            ticket.status_id = assigned_status.id
+            self.ticket_repo.update(ticket)
+            self.history_repo.create(
+                TicketStatusHistory(
+                    id=uuid.uuid4(),
+                    ticket_id=ticket.id,
+                    from_status_id=from_status_id,
+                    to_status_id=assigned_status.id,
+                    changed_at=now,
+                    reason="Auto-assigned to agent",
+                )
+            )
+
+        self.assignment_repo.create(
+            TicketAssignment(
+                id=uuid.uuid4(),
+                ticket_id=ticket.id,
+                assigned_agent_id=best_agent.id,
+                assigned_at=now,
+            )
+        )
+        self.db.commit()
+        return best_agent

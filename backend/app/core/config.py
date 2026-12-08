@@ -21,6 +21,23 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "backend/uploads"
     GROQ_MODEL: str = "llama-3.1-8b-instant"
 
+    # LLM provider selection: "groq", "ollama", or "openrouter"
+    LLM_PROVIDER: str = "groq"
+    # Ollama (optional local LLM)
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "llama3.1:8b"
+    OLLAMA_TIMEOUT_SECONDS: int = 60
+
+    # OpenRouter LLM provider configuration (read from environment variables)
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_API_BASE_URL: str = "https://openrouter.ai/api/v1"
+    OPENROUTER_MODEL: str = "meta-llama/llama-3.1-8b-instruct:free"
+    OPENROUTER_TIMEOUT_SECONDS: int = 60
+
+    # RAG retrieval configuration
+    RAG_SIMILARITY_THRESHOLD: float = 0.30
+    RAG_TOP_K: int = 5
+
     # Power BI (optional)
     POWERBI_TENANT_ID: str = ""
     POWERBI_CLIENT_ID: str = ""

@@ -87,3 +87,27 @@ class NotificationService:
             title=f"Feedback for {ticket.ticket_number}",
             content=f"Was your issue with ticket '{ticket.subject}' resolved?",
         )
+
+    def notify_ticket_status_changed(self, ticket, customer, old_status_name=None, new_status_name=None):
+        self.create(
+            customer_id=customer.id,
+            type="ticket_status_changed",
+            title=f"Ticket {ticket.ticket_number} status updated",
+            content=f"Your ticket '{ticket.subject}' status changed from {old_status_name or 'unknown'} to {new_status_name or 'unknown'}.",
+        )
+
+    def notify_ticket_priority_changed(self, ticket, customer, old_priority_name=None, new_priority_name=None):
+        self.create(
+            customer_id=customer.id,
+            type="ticket_priority_changed",
+            title=f"Ticket {ticket.ticket_number} priority updated",
+            content=f"Your ticket '{ticket.subject}' priority changed from {old_priority_name or 'unknown'} to {new_priority_name or 'unknown'}.",
+        )
+
+    def notify_agent_response(self, ticket, customer, agent):
+        self.create(
+            customer_id=customer.id,
+            type="agent_response",
+            title=f"New reply on ticket {ticket.ticket_number}",
+            content=f"{agent.name} has replied to your ticket '{ticket.subject}'.",
+        )

@@ -1,0 +1,33 @@
+{
+  "name": "Unassigned Ticket Escalation - Manager Notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ticket-unassigned-escalation",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "credentials": { "id": "n8n-basic-auth" }
+      },
+      "name": "FastAPI Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "to": "={{$json.manager_email}}",
+        "subject": "UNASSIGNED: Ticket {{ $json.ticket_number }} needs manual assignment",
+        "text": "Ticket {{ $json.ticket_number }} ('{{ $json.subject }}') could not be auto-assigned to an available support agent. Customer: {{ $json.customer_email }}. Reason: {{ $json.reason }}. Please assign an agent manually."
+      },
+      "name": "Notify Manager",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [460, 300]
+    }
+  ],
+  "connections": {
+    "FastAPI Webhook": { "main": [[{ "node": "Notify Manager", "type": "main", "index": 0 }]] }
+  }
+}

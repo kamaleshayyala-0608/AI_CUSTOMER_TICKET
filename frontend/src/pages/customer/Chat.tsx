@@ -1,22 +1,42 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';import { useAuth } from '@/contexts/AuthContext';
+import { useParams, useNavigate } from 'react-router-dom';
+import { useAuth } from '@/contexts/AuthContext';
 import { aiService } from '@/services/aiService';
 import { ticketService } from '@/services/ticketService';
-import { notificationService } from '@/services/slaService';
-import { Send, Ticket as TicketIcon, HelpCircle, Check, X, Loader2, ThumbsUp, ThumbsDown } from 'lucide-react';
+import { Send, Ticket as TicketIcon, HelpCircle, Check, X, Loader2, ThumbsUp, ThumbsDown, Flag, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { toast } from 'sonner';
 import { Badge } from '@/components/Badge';
+
+type Message = {
+  id?: string;
+  role: string;
+  content: string;
+  sources: any[];
+  created_at?: string;
+};
 
 export default function CustomerChat() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<{ id?: string; role: string; content: string; sources: any[]; created_at?: string }[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [feedbackPending, setFeedbackPending] = useState<{ messageId: string } | null>(null);
-  const [ticketDraft, setTicketDraft] = useState<{ subject: string; description: string } | null>(null);
+  const [resolutionPending, setResolutionPending] = useState<{ messageId: string } | null>(null);
+  const [showRaiseTicket, setShowRaiseTicket] = useState(false);
+  const [ticketDraft, setTicketDraft] = useState<{
+    subject: string;
+    description: string;
+    ai_summary?: string;
+    suggested_category?: string;
+    suggested_priority?: string;
+    escalation_reason?: string;
+    conversation_id: string;
+  } | null>(null);
+  const [submittingTicket, setSubmittingTicket] = useState(false);
+  const [ticketCreated, setTicketCreated] = useState<{ ticketNumber: string; ticketId: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,29 +73,52 @@ export default function CustomerChat() {
     setConversationId(null);
     setMessages([]);
     setFeedbackPending(null);
+    setResolutionPending(null);
+    setShowRaiseTicket(false);
+    setTicketDraft(null);
+    setTicketCreated(null);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!input.trim()) return;
-    const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: input, sources: [] };
+    const userMessage: Message = { id: crypto.randomUUID(), role: 'user', content: input, sources: [] };
     setMessages((prev) => [...prev, userMessage]);
     setInput('');
     setLoading(true);
+    setShowRaiseTicket(false);
+    setTicketDraft(null);
+    setTicketCreated(null);
     scrollToBottom();
     try {
       const res = await aiService.chat({ message: input, conversation_id: conversationId || undefined });
       setConversationId(res.data.conversation_id);
-      const aiMessage = {
+      const aiMessage: Message = {
         id: res.data.message_id,
-        role: 'assistant' as const,
+        role: 'assistant',
         content: res.data.message,
         sources: res.data.sources || [],
         created_at: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, aiMessage]);
-      if (res.data.escalation_suggested) {
-        toast.warning("I couldn't find enough information to resolve this. Would you like to contact support?");
+
+      // Pre-fill ticket draft data (kept hidden until customer indicates issue is unresolved).
+      if (res.data.escalation_suggested && res.data.classification) {
+        const cls = res.data.classification;
+        setTicketDraft({
+          subject: cls.summary || `Support request from AI chat`,
+          description: `Customer issue discussed in AI conversation.\n\nCustomer message: ${input}\n\nAI response: ${aiMessage.content}\n\n${cls.troubleshooting_steps && cls.troubleshooting_steps.length > 0 ? 'Troubleshooting attempted (per knowledge base):\n- ' + cls.troubleshooting_steps.join('\n- ') : ''}`,
+          ai_summary: cls.summary,
+          suggested_category: cls.category,
+          suggested_priority: cls.priority,
+          escalation_reason: res.data.escalation_reason,
+          conversation_id: res.data.conversation_id,
+        });
+      }
+
+      // Show resolution feedback prompt when AI provided troubleshooting steps.
+      if (res.data.has_relevant_knowledge && !res.data.escalation_suggested) {
+        setResolutionPending({ messageId: res.data.message_id });
       }
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'AI response failed');
@@ -89,37 +132,61 @@ export default function CustomerChat() {
   async function markFeedback(messageId: string, helpful: boolean, resolved?: boolean) {
     try {
       await aiService.feedback({ conversation_id: conversationId || '', message_id: messageId, helpful, resolved });
-      setFeedbackPending(null);
-      toast.success('Feedback recorded');
+      if (resolved === true) {
+        setFeedbackPending(null);
+        setResolutionPending(null);
+        toast.success('Thank you! Glad the issue is resolved.');
+      } else if (resolved === false) {
+        // Customer says issue not resolved: offer human support / ticket.
+        setResolutionPending(null);
+        setShowRaiseTicket(true);
+        toast.info("I'm sorry that didn't resolve your issue. I can connect you with our support team.");
+      } else {
+        setFeedbackPending(null);
+        toast.success('Feedback recorded');
+      }
     } catch (e) {
       toast.error('Failed to record feedback');
     }
   }
 
-  async function createTicketFromAI() {
-    if (!conversationId) return;
-    // build draft from last assistant message
-    const lastAi = [...messages].reverse().find((m) => m.role === 'assistant');
-    setTicketDraft({
-      subject: `Support request from AI chat`,
-      description: `Customer issue discussed in AI conversation.\n\nLast AI response:\n${lastAi?.content || ''}`,
-    });
+  async function requestHumanSupport() {
+    setShowRaiseTicket(true);
+    toast.info("I understand. Let's get you connected with our support team.");
   }
 
   async function submitTicket() {
     if (!ticketDraft || !conversationId) return;
+    setSubmittingTicket(true);
     try {
       const res = await aiService.submitTicketFromAI({
         subject: ticketDraft.subject,
         description: ticketDraft.description,
-        conversation_id: conversationId,
-        ai_summary: ticketDraft.description,
+        conversation_id: ticketDraft.conversation_id,
+        ai_summary: ticketDraft.ai_summary,
+        suggested_category: ticketDraft.suggested_category,
+        suggested_priority: ticketDraft.suggested_priority,
+        escalation_reason: ticketDraft.escalation_reason,
       });
-      toast.success(`Ticket ${res.data.ticket_number} created`);
+      setTicketCreated({ ticketNumber: res.data.ticket_number, ticketId: res.data.ticket_id });
       setTicketDraft(null);
-      navigate(`/customer/tickets/${res.data.ticket_id}`);
+      setShowRaiseTicket(false);
+      setResolutionPending(null);
+      if (res.data.idempotent) {
+        toast.info(`Ticket ${res.data.ticket_number} already exists for this conversation.`);
+      } else {
+        toast.success(`Ticket ${res.data.ticket_number} created and assigned.`);
+      }
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Failed to create ticket');
+    } finally {
+      setSubmittingTicket(false);
+    }
+  }
+
+  function goToTicket() {
+    if (ticketCreated) {
+      navigate(`/customer/tickets/${ticketCreated.ticketId}`);
     }
   }
 
@@ -135,7 +202,7 @@ export default function CustomerChat() {
         </div>
       </div>
       <div className="flex-1 overflow-y-auto p-4 space-y-4" ref={messagesEndRef}>
-        {messages.length === 0 && (
+        {messages.length === 0 && !ticketCreated && (
           <div className="text-center text-gray-500 mt-20">
             <HelpCircle size={48} className="mx-auto mb-3 opacity-50" />
             <p>Ask me anything about our products, billing, or account.</p>
@@ -155,14 +222,27 @@ export default function CustomerChat() {
                   ))}
                 </div>
               )}
-              {m.role === 'assistant' && m.id && !feedbackPending && (
-                <div className="mt-3 flex gap-2">
+              {m.role === 'assistant' && m.id && !feedbackPending && !resolutionPending && (
+                <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" variant="ghost" onClick={() => { setFeedbackPending({ messageId: m.id! }); markFeedback(m.id!, true, true); }}>
                     <ThumbsUp size={14} /> Helpful
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => { setFeedbackPending({ messageId: m.id! }); markFeedback(m.id!, false); }}>
                     <ThumbsDown size={14} /> Not helpful
                   </Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setResolutionPending({ messageId: m.id! }); }}>
+                    <Check size={14} /> Resolved my issue
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => { setResolutionPending({ messageId: m.id! }); markFeedback(m.id!, true, false); }}>
+                    <X size={14} /> Not resolved
+                  </Button>
+                </div>
+              )}
+              {m.role === 'assistant' && resolutionPending && resolutionPending.messageId === m.id && (
+                <div className="mt-3 p-3 rounded-lg border border-blue-200 bg-blue-50">
+                  <p className="text-sm text-blue-800">
+                    Did this resolve your issue? Use the buttons above to let me know. If not, I can connect you with our support team.
+                  </p>
                 </div>
               )}
             </div>
@@ -174,6 +254,44 @@ export default function CustomerChat() {
           </div>
         )}
       </div>
+      {ticketCreated && (
+        <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
+          <h3 className="text-sm font-semibold text-green-800 mb-1">Support ticket created</h3>
+          <p className="text-sm text-green-700 mb-2">Ticket <span className="font-mono font-bold">{ticketCreated.ticketNumber}</span> has been created and linked to this conversation.</p>
+          <div className="flex gap-2">
+            <Button onClick={goToTicket} size="sm">View Ticket</Button>
+            <Button variant="outline" size="sm" onClick={startNewConversation}>New Conversation</Button>
+          </div>
+        </div>
+      )}
+      {!ticketCreated && showRaiseTicket && ticketDraft && (
+        <div className="p-4 border border-amber-200 bg-amber-50 rounded-lg">
+          <h3 className="text-sm font-semibold text-amber-800 mb-2">Raise a support ticket</h3>
+          <p className="text-xs text-amber-700 mb-3">Your issue hasn't been resolved through AI troubleshooting. Review the ticket details before submitting.</p>
+          <div className="space-y-2 text-xs mb-3">
+            <p><span className="font-medium">Subject:</span> {ticketDraft.subject}</p>
+            <p><span className="font-medium">Suggested category:</span> {ticketDraft.suggested_category || 'General'}</p>
+            <p><span className="font-medium">Suggested priority:</span> {ticketDraft.suggested_priority || 'Medium'}</p>
+            {ticketDraft.escalation_reason && <p><span className="font-medium">Reason:</span> {ticketDraft.escalation_reason}</p>}
+          </div>
+          <div className="flex gap-2">
+            <Button onClick={submitTicket} disabled={submittingTicket} size="sm">
+              {submittingTicket ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Create Ticket'}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setShowRaiseTicket(false)}>Not now</Button>
+          </div>
+        </div>
+      )}
+      {!ticketCreated && showRaiseTicket && !ticketDraft && (
+        <div className="p-4 border border-amber-200 bg-amber-50 rounded-lg">
+          <h3 className="text-sm font-semibold text-amber-800 mb-2">Connect with support</h3>
+          <p className="text-sm text-amber-700 mb-2">I understand your issue is still unresolved. Would you like to raise a support ticket? Our support team will review your issue and assist you.</p>
+          <div className="flex gap-2">
+            <Button onClick={requestHumanSupport} size="sm">Raise Ticket</Button>
+            <Button variant="outline" size="sm" onClick={() => setShowRaiseTicket(false)}>Not now</Button>
+          </div>
+        </div>
+      )}
       <div className="border-t border-gray-200 p-4">
         <form onSubmit={handleSubmit} className="flex gap-2">
           <input
@@ -184,13 +302,6 @@ export default function CustomerChat() {
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send size={18} />}
           </Button>
         </form>
-        {ticketDraft && (
-          <div className="mt-3 p-3 rounded-lg border border-blue-200 bg-blue-50">
-            <p className="text-sm text-blue-800 mb-2">Your issue may require assistance from our support team. Create a ticket?</p>
-            <Button onClick={submitTicket} className="mr-2">Create Ticket</Button>
-            <Button variant="outline" size="sm" onClick={() => setTicketDraft(null)}>Not now</Button>
-          </div>
-        )}
       </div>
     </div>
   );

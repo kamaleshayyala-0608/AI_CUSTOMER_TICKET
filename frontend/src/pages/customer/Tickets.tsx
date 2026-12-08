@@ -49,9 +49,6 @@ export default function CustomerTickets() {
           <h1 className="text-2xl font-bold text-gray-900">My Tickets</h1>
           <p className="text-gray-600">Track your support requests</p>
         </div>
-        <Button href="/customer/tickets/new" className="flex items-center gap-2">
-          <TicketIcon size={18} /> New Ticket
-        </Button>
       </div>
       <div className="flex flex-wrap gap-2">
         <input className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:ring-2 focus:ring-primary outline-none" placeholder="Search tickets..." value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} />

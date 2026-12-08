@@ -16,12 +16,22 @@ class KnowledgeSource(BaseModel):
     content_snippet: Optional[str] = None
 
 
+class AIClassification(BaseModel):
+    category: Optional[str] = None
+    priority: Optional[str] = None
+    summary: Optional[str] = None
+    troubleshooting_steps: Optional[List[str]] = []
+    raw: Optional[str] = None
+
+
 class ChatMessageResponse(BaseModel):
     message: str
     conversation_id: str
     message_id: str
     sources: List[KnowledgeSource] = []
     escalation_suggested: bool = False
+    escalation_reason: Optional[str] = None
+    classification: Optional[AIClassification] = None
 
 
 class ConversationOut(BaseModel):
@@ -65,3 +75,4 @@ class TicketDraftFromAI(BaseModel):
     suggested_priority: Optional[str] = None
     conversation_id: str
     ai_summary: Optional[str] = None
+    escalation_reason: Optional[str] = None

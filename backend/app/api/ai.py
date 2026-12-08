@@ -1,4 +1,5 @@
 import uuid
+import json
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -8,14 +9,17 @@ from app.core.security import get_current_user, require_role
 from app.repositories.ai import AIConversationRepository, AIMessageRepository, AIFeedbackRepository
 from app.repositories.customer import CustomerRepository
 from app.repositories.ticket import TicketRepository
-from app.models import AIConversation, AIMessage, AIFeedback, TicketCategory, TicketPriority
+from app.repositories.user import UserRepository
+from app.repositories.ticket_related import TicketStatusHistoryRepository, TicketAssignmentRepository
+from app.models import AIConversation, AIMessage, AIFeedback, TicketCategory, TicketPriority, TicketStatus, Ticket, Agent, TicketAssignment, TicketStatusHistory, User
+from app.services.webhook_service import WebhookService
 from app.services.ai_service import AIService
 from app.services.rag_service import RAGService
 from app.services.ticket_service import TicketService
 from app.services.notification_service import NotificationService
 from app.schemas.ai import (
     ChatMessageRequest, ChatMessageResponse, ConversationOut, MessageOut,
-    AIFeedbackRequest, TicketDraftFromAI, KnowledgeSource,
+    AIFeedbackRequest, TicketDraftFromAI, KnowledgeSource, AIClassification,
 )
 from app.schemas.tickets import TicketCreate
 
@@ -49,6 +53,15 @@ async def chat(req: ChatMessageRequest, current_user=Depends(get_current_user), 
     ai_service = AIService(db=db)
     result = await ai_service.chat(str(customer.id), req.message, str(conversation.id))
 
+    # Run issue classification when the AI cannot resolve from knowledge, so the
+    # ticket draft can be pre-filled with category/priority/summary.
+    classification = None
+    if result.get("escalation_suggested"):
+        knowledge_text = "\n\n".join(
+            f"[{s['document_title']}] {s['content']}" for s in result.get("sources", [])
+        )
+        classification = await ai_service.classify_issue(req.message, knowledge_text)
+
     ai_msg = AIMessage(
         id=uuid.uuid4(), conversation_id=conversation.id, role="assistant",
         content=result["message"],
@@ -65,6 +78,8 @@ async def chat(req: ChatMessageRequest, current_user=Depends(get_current_user), 
         message_id=str(ai_msg.id),
         sources=[KnowledgeSource(document_id=s["document_id"], title=s["document_title"], category=s["category"]) for s in result["sources"]],
         escalation_suggested=result["escalation_suggested"],
+        escalation_reason=result.get("escalation_reason"),
+        classification=classification,
     )
 
 
@@ -115,14 +130,19 @@ def ticket_draft(draft: TicketDraftFromAI, current_user=Depends(get_current_user
     customer = CustomerRepository(db).get_by_user_id(current_user.id)
     if not customer:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer profile not found")
+    category = db.query(TicketCategory).filter(TicketCategory.name == draft.suggested_category).first() if draft.suggested_category else None
+    priority = db.query(TicketPriority).filter(TicketPriority.name == draft.suggested_priority).first() if draft.suggested_priority else None
     return {
         "subject": draft.subject,
         "description": draft.description,
         "suggested_category": draft.suggested_category,
         "suggested_priority": draft.suggested_priority,
+        "category_id": str(category.id) if category else None,
+        "priority_id": str(priority.id) if priority else None,
         "customer": {"id": str(customer.id), "name": customer.name, "email": customer.email},
         "conversation_id": draft.conversation_id,
         "ai_summary": draft.ai_summary,
+        "escalation_reason": draft.escalation_reason,
     }
 
 
@@ -132,6 +152,23 @@ def submit_ticket_from_ai(draft: TicketDraftFromAI, current_user=Depends(get_cur
     customer = CustomerRepository(db).get_by_user_id(current_user.id)
     if not customer:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer profile not found")
+
+    conv_id = uuid.UUID(draft.conversation_id)
+    conversation = AIConversationRepository(db).get_by_id(conv_id)
+    if not conversation or conversation.customer_id != customer.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    # Idempotency: a conversation may already be linked to a ticket.
+    if conversation.ticket_id:
+        existing = TicketRepository(db).get_by_id(conversation.ticket_id)
+        if existing:
+            return {
+                "message": "Ticket already created from this conversation",
+                "ticket_number": existing.ticket_number,
+                "ticket_id": str(existing.id),
+                "idempotent": True,
+            }
+
     category = db.query(TicketCategory).filter(TicketCategory.name == draft.suggested_category).first() if draft.suggested_category else None
     priority = db.query(TicketPriority).filter(TicketPriority.name == draft.suggested_priority).first() if draft.suggested_priority else None
     ticket_in = TicketCreate(subject=draft.subject, description=draft.description,
@@ -140,17 +177,47 @@ def submit_ticket_from_ai(draft: TicketDraftFromAI, current_user=Depends(get_cur
     service = TicketService(db)
     ticket = service.create_ticket(
         customer.id, ticket_in.model_dump(),
-        ai_conversation_id=uuid.UUID(draft.conversation_id),
+        assigned_agent_id=None,  # assignment handled by auto-assignment below
+        ai_conversation_id=conv_id,
         ai_summary=draft.ai_summary,
-        suggested_category=draft.suggested_category,
-        suggested_priority=draft.suggested_priority,
+        suggested_category=str(category.id) if category else None,
+        suggested_priority=str(priority.id) if priority else None,
         source="ai",
     )
-    conv = AIConversationRepository(db).get_by_id(uuid.UUID(draft.conversation_id))
-    if conv:
-        conv.escalated = True
-        conv.escalated_at = datetime.now(timezone.utc)
-        conv.ticket_id = ticket.id
-        db.commit()
+
+    # Link conversation to ticket and record escalation info.
+    conversation.escalated = True
+    conversation.escalated_at = datetime.now(timezone.utc)
+    conversation.ticket_id = ticket.id
+    if hasattr(conversation, "escalation_reason"):
+        conversation.escalation_reason = draft.escalation_reason
+    db.commit()
+
+    # Intelligent auto-assignment.
+    assigned_agent = service.auto_assign_ticket(ticket)
+
+    # Notify customer (ticket created) and, if assigned, the agent.
     NotificationService(db).notify_ticket_created(ticket, customer)
-    return {"message": "Ticket created from AI conversation", "ticket_number": ticket.ticket_number, "ticket_id": str(ticket.id)}
+    if assigned_agent:
+        NotificationService(db).notify_ticket_assigned(ticket, assigned_agent, customer)
+        WebhookService().ticket_assigned(ticket, assigned_agent, customer)
+    else:
+        # No eligible agent: keep ticket unassigned, notify manager/administrator,
+        # and emit an unassigned escalation webhook so the ticket is never lost.
+        managers = db.query(User).join(User.role).filter(User.role.name == "Administrator").all()
+        for manager in managers:
+            NotificationService(db).create(
+                user_id=manager.id,
+                type="ticket_unassigned",
+                title=f"Unassigned ticket: {ticket.ticket_number}",
+                content=f"Ticket '{ticket.subject}' could not be auto-assigned and requires manual review.",
+            )
+        WebhookService().ticket_unassigned_escalation(ticket, customer)
+
+    return {
+        "message": "Ticket created from AI conversation",
+        "ticket_number": ticket.ticket_number,
+        "ticket_id": str(ticket.id),
+        "assigned_agent": assigned_agent.name if assigned_agent else None,
+        "idempotent": False,
+    }

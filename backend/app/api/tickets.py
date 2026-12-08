@@ -21,7 +21,7 @@ from app.repositories.ticket_related import (
     TicketCommentRepository, TicketAttachmentRepository,
     TicketAssignmentRepository, TicketStatusHistoryRepository,
 )
-from app.models import Ticket, TicketComment, TicketAttachment, TicketStatus, TicketAssignment, TicketStatusHistory, User, Customer, Agent, TicketCategory, TicketPriority
+from app.models import Ticket, TicketComment, TicketAttachment, TicketStatus, TicketAssignment, TicketStatusHistory, User, Customer, Agent, TicketCategory, TicketPriority, TicketPriority
 from app.schemas.tickets import (
     TicketCreate, TicketOut, TicketUpdate, TicketCommentCreate, TicketCommentOut,
     TicketAttachmentOut, TicketAssign, TicketStatusChange,
@@ -142,9 +142,18 @@ def update_ticket(ticket_id: str, ticket_in: TicketUpdate, current_user=Depends(
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
     _enforce_agent_ticket_scope(ticket, current_user)
-    for field, value in ticket_in.model_dump(exclude_unset=True).items():
+    data = ticket_in.model_dump(exclude_unset=True)
+    old_priority_id = ticket.priority_id
+    old_priority = db.query(TicketPriority).filter(TicketPriority.id == old_priority_id).first() if old_priority_id else None
+    for field, value in data.items():
         setattr(ticket, field, value)
-    return repo.update(ticket)
+    repo.update(ticket)
+    new_priority = db.query(TicketPriority).filter(TicketPriority.id == ticket.priority_id).first() if ticket.priority_id else None
+    if "priority_id" in data and old_priority and new_priority and old_priority.name != new_priority.name:
+        customer = CustomerRepository(db).get_by_id(ticket.customer_id)
+        if customer:
+            NotificationService(db).notify_ticket_priority_changed(ticket, customer, old_priority.name, new_priority.name)
+    return ticket
 
 
 @router.post("/{ticket_id}/assign",
@@ -181,6 +190,7 @@ def change_status(ticket_id: str, change: TicketStatusChange, current_user=Depen
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
     _enforce_agent_ticket_scope(ticket, current_user)
     from_status_id = ticket.status_id
+    from_status = db.query(TicketStatus).filter(TicketStatus.id == from_status_id).first() if from_status_id else None
     ticket.status_id = uuid.UUID(change.status_id)
     s = db.query(TicketStatus).filter(TicketStatus.id == uuid.UUID(change.status_id)).first()
     if s:
@@ -195,9 +205,12 @@ def change_status(ticket_id: str, change: TicketStatusChange, current_user=Depen
         to_status_id=uuid.UUID(change.status_id), changed_by_id=current_user.id,
         changed_at=datetime.now(timezone.utc), reason=change.reason
     ))
-    if s and s.name.upper() == "RESOLVED":
-        customer = CustomerRepository(db).get_by_id(ticket.customer_id)
-        if customer:
+    customer = CustomerRepository(db).get_by_id(ticket.customer_id)
+    new_status_name = s.name if s else None
+    old_status_name = from_status.name if from_status else None
+    if customer:
+        NotificationService(db).notify_ticket_status_changed(ticket, customer, old_status_name, new_status_name)
+        if s and s.name.upper() == "RESOLVED":
             NotificationService(db).notify_ticket_resolved(ticket, customer)
             NotificationService(db).request_feedback(ticket, customer)
             WebhookService(background_tasks).ticket_resolved(ticket, customer)
@@ -228,6 +241,16 @@ def add_comment(ticket_id: str, comment: TicketCommentCreate, current_user=Depen
     ):
         ticket.first_response_at = datetime.now(timezone.utc)
         repo.update(ticket)
+    # Notify customer when an agent/staff member adds a public reply.
+    if (
+        current_user.role
+        and current_user.role.name != "Customer"
+        and not comment.is_internal
+    ):
+        ticket_customer = CustomerRepository(db).get_by_id(ticket.customer_id)
+        agent = db.query(Agent).filter(Agent.user_id == current_user.id).first()
+        if ticket_customer and agent:
+            NotificationService(db).notify_agent_response(ticket, ticket_customer, agent)
     return created
 
 

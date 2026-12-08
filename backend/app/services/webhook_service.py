@@ -120,3 +120,14 @@ class WebhookService:
             "agent_id": str(agent.id) if agent else None,
             "agent_email": agent.email if agent else None,
         })
+
+    def ticket_unassigned_escalation(self, ticket, customer=None, manager_email=None) -> None:
+        self.emit("ticket.unassigned_escalation", {
+            "ticket_id": str(ticket.id),
+            "ticket_number": ticket.ticket_number,
+            "subject": ticket.subject,
+            "customer_id": str(customer.id) if customer else None,
+            "customer_email": customer.email if customer else None,
+            "manager_email": manager_email,
+            "reason": "No eligible support agent available for automatic assignment",
+        })
