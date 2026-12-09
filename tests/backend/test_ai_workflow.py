@@ -7,7 +7,7 @@ import asyncio
 from unittest.mock import MagicMock, patch, AsyncMock
 import uuid
 
-from app.services.ai_service import AIService, GroqProvider, OllamaProvider, _build_provider, RELEVANCE_THRESHOLD
+from app.services.ai_service import AIService, OllamaProvider, _build_provider, RELEVANCE_THRESHOLD
 from app.services.ticket_service import TicketService
 
 
@@ -153,12 +153,6 @@ def test_ollama_provider_unavailable_returns_fallback():
     provider.base_url = "http://127.0.0.1:1"  # unreachable port
     result = _run(provider.generate([{"role": "user", "content": "hello"}]))
     assert "AI service" in result or "unable to connect" in result.lower()
-
-
-def test_build_provider_defaults_to_groq():
-    with patch('app.services.ai_service.settings.LLM_PROVIDER', 'groq'):
-        p = _build_provider()
-        assert isinstance(p, GroqProvider)
 
 
 def test_build_provider_ollama():

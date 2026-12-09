@@ -26,44 +26,8 @@ class LLMProvider(ABC):
         raise NotImplementedError
 
 
-class GroqProvider(LLMProvider):
-    """Groq-hosted LLM provider (existing implementation)."""
-
-    def __init__(self):
-        self.api_key = settings.GROQ_API_KEY
-        self.model = settings.GROQ_MODEL
-        self.base_url = "https://api.groq.com/openai/v1/chat/completions"
-
-    async def generate(self, messages: List[Dict[str, str]]) -> str:
-        if not self.api_key or self.api_key == "YOUR_GROQ_API_KEY":
-            logger.warning("GROQ_API_KEY not configured; returning fallback response")
-            return _fallback_response(messages[-1]["content"])
-
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                resp = await client.post(
-                    self.base_url,
-                    headers={
-                        "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "model": self.model,
-                        "messages": messages,
-                        "temperature": 0.3,
-                        "max_tokens": 1000,
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                return data["choices"][0]["message"]["content"]
-        except Exception as e:
-            logger.error(f"Groq API error: {e}")
-            return _fallback_response(messages[-1]["content"])
-
-
 class OllamaProvider(LLMProvider):
-    """Ollama local LLM provider (optional, configurable via env)."""
+    """Ollama local LLM provider (the only LLM provider used by the application)."""
 
     def __init__(self):
         self.base_url = settings.OLLAMA_BASE_URL.rstrip("/")
@@ -92,64 +56,25 @@ class OllamaProvider(LLMProvider):
                     return _fallback_response(messages[-1]["content"])
                 resp.raise_for_status()
                 data = resp.json()
-                return data.get("message", {}).get("content", "")
+                content = data.get("message", {}).get("content", "")
+                if not content:
+                    logger.warning("Ollama returned empty response content")
+                    return _fallback_response(messages[-1]["content"])
+                return content
         except httpx.ConnectError:
             logger.warning("Ollama service unavailable at %s", self.base_url)
             return _fallback_response(messages[-1]["content"])
         except httpx.TimeoutException:
             logger.error("Ollama request timed out after %ss", self.timeout)
             return _fallback_response(messages[-1]["content"])
+        except httpx.HTTPStatusError as e:
+            logger.error(
+                "Ollama API error: status=%s body=%s",
+                e.response.status_code, e.response.text[:500],
+            )
+            return _fallback_response(messages[-1]["content"])
         except Exception as e:
             logger.error(f"Ollama API error: {e}")
-            return _fallback_response(messages[-1]["content"])
-
-
-class OpenRouterProvider(LLMProvider):
-    """OpenRouter LLM provider.
-
-    Reads API key, base URL, and model from environment variables.
-    Never hardcodes credentials.
-    """
-
-    def __init__(self):
-        self.api_key = settings.OPENROUTER_API_KEY
-        self.model = settings.OPENROUTER_MODEL
-        self.base_url = settings.OPENROUTER_API_BASE_URL.rstrip("/")
-        self.timeout = settings.OPENROUTER_TIMEOUT_SECONDS
-
-    async def generate(self, messages: List[Dict[str, str]]) -> str:
-        if not self.api_key or self.api_key == "YOUR_OPENROUTER_API_KEY":
-            logger.warning("OPENROUTER_API_KEY not configured; returning fallback response")
-            return _fallback_response(messages[-1]["content"])
-
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resp = await client.post(
-                    f"{self.base_url}/chat/completions",
-                    headers={
-                        "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json",
-                        "HTTP-Referer": settings.BACKEND_URL,
-                        "X-Title": "Customer Support AI",
-                    },
-                    json={
-                        "model": self.model,
-                        "messages": messages,
-                        "temperature": 0.3,
-                        "max_tokens": 1000,
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                return data["choices"][0]["message"]["content"]
-        except httpx.HTTPStatusError as e:
-            logger.error(f"OpenRouter API error: status={e.response.status_code} body={e.response.text[:500]}")
-            return _fallback_response(messages[-1]["content"])
-        except httpx.TimeoutException:
-            logger.error(f"OpenRouter request timed out after {self.timeout}s")
-            return _fallback_response(messages[-1]["content"])
-        except Exception as e:
-            logger.error(f"OpenRouter API error: {e}")
             return _fallback_response(messages[-1]["content"])
 
 
@@ -161,15 +86,15 @@ def _fallback_response(message: str) -> str:
 
 
 def _build_provider() -> LLMProvider:
-    provider_name = (settings.LLM_PROVIDER or "groq").strip().lower()
-    if provider_name == "ollama":
-        logger.info("Using Ollama LLM provider (model=%s)", settings.OLLAMA_MODEL)
-        return OllamaProvider()
-    if provider_name == "openrouter":
-        logger.info("Using OpenRouter LLM provider (model=%s, base_url=%s)", settings.OPENROUTER_MODEL, settings.OPENROUTER_API_BASE_URL)
-        return OpenRouterProvider()
-    logger.info("Using Groq LLM provider (model=%s)", settings.GROQ_MODEL)
-    return GroqProvider()
+    provider_name = (settings.LLM_PROVIDER or "ollama").strip().lower()
+    if provider_name != "ollama":
+        logger.warning(
+            "LLM_PROVIDER is set to '%s', but Ollama is the only supported provider. "
+            "Falling back to Ollama.",
+            provider_name,
+        )
+    logger.info("Using Ollama LLM provider (model=%s, base_url=%s)", settings.OLLAMA_MODEL, settings.OLLAMA_BASE_URL)
+    return OllamaProvider()
 
 
 # Threshold below which retrieved knowledge is considered insufficient.
@@ -268,7 +193,7 @@ Respond to the customer's latest message using the retrieved knowledge above and
         self.llm = llm_provider or _build_provider()
 
     async def _call_groq(self, messages: List[Dict[str, str]]) -> str:
-        """Delegate to the configured LLM provider.
+        """Delegate to the configured LLM provider (Ollama).
 
         Kept as a method on AIService so existing tests that patch it continue to work.
         """

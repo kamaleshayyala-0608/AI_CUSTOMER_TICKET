@@ -7,7 +7,6 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     APP_ENV: str = "development"
     DATABASE_URL: str = "postgresql+psycopg://css_user:css_password@localhost:5432/css_db"
-    GROQ_API_KEY: str = ""
     JWT_SECRET: str = "CHANGE_ME_IN_PRODUCTION"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
@@ -19,20 +18,13 @@ class Settings(BaseSettings):
     N8N_API_KEY: str = ""
     MAX_UPLOAD_SIZE_MB: int = 10
     UPLOAD_DIR: str = "backend/uploads"
-    GROQ_MODEL: str = "llama-3.1-8b-instant"
 
-    # LLM provider selection: "groq", "ollama", or "openrouter"
-    LLM_PROVIDER: str = "groq"
-    # Ollama (optional local LLM)
+    # LLM provider selection: "ollama" (the only supported provider)
+    LLM_PROVIDER: str = "ollama"
+    # Ollama (local LLM)
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "llama3.1:8b"
     OLLAMA_TIMEOUT_SECONDS: int = 60
-
-    # OpenRouter LLM provider configuration (read from environment variables)
-    OPENROUTER_API_KEY: str = ""
-    OPENROUTER_API_BASE_URL: str = "https://openrouter.ai/api/v1"
-    OPENROUTER_MODEL: str = "meta-llama/llama-3.1-8b-instruct:free"
-    OPENROUTER_TIMEOUT_SECONDS: int = 60
 
     # RAG retrieval configuration
     RAG_SIMILARITY_THRESHOLD: float = 0.30

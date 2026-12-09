@@ -20,7 +20,7 @@ import pytest
 
 from app.services.embedding_service import EmbeddingService
 from app.services.rag_service import RAGService, RAG_TOP_K, RAG_SIMILARITY_THRESHOLD
-from app.services.ai_service import OpenRouterProvider, GroqProvider, OllamaProvider, _build_provider, AIService
+from app.services.ai_service import OllamaProvider, _build_provider, AIService
 from app.models import KnowledgeDocument, KnowledgeChunk
 
 
@@ -172,33 +172,8 @@ def test_python_search_empty_embedding_returns_none():
 
 
 # ---------------------------------------------------------------------------
-# OpenRouter provider
+# RAG constants
 # ---------------------------------------------------------------------------
-
-def test_openrouter_provider_creation():
-    with mock.patch('app.services.ai_service.settings.OPENROUTER_API_KEY', 'test-key'), \
-         mock.patch('app.services.ai_service.settings.OPENROUTER_MODEL', 'test-model'), \
-         mock.patch('app.services.ai_service.settings.OPENROUTER_API_BASE_URL', 'https://openrouter.ai/api/v1'):
-        provider = OpenRouterProvider()
-        assert provider.api_key == 'test-key'
-        assert provider.model == 'test-model'
-        assert provider.base_url == 'https://openrouter.ai/api/v1'
-
-
-def test_build_provider_openrouter():
-    with mock.patch('app.services.ai_service.settings.LLM_PROVIDER', 'openrouter'), \
-         mock.patch('app.services.ai_service.settings.OPENROUTER_API_KEY', 'test-key'):
-        p = _build_provider()
-        assert isinstance(p, OpenRouterProvider)
-
-
-def test_build_provider_groq():
-    with mock.patch('app.services.ai_service.settings.LLM_PROVIDER', 'groq'), \
-         mock.patch('app.services.ai_service.settings.GROQ_API_KEY', 'test-key'):
-        p = _build_provider()
-        assert isinstance(p, GroqProvider)
-
-
 def test_build_provider_ollama():
     with mock.patch('app.services.ai_service.settings.LLM_PROVIDER', 'ollama'):
         p = _build_provider()
