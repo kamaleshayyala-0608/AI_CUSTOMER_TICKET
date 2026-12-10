@@ -164,6 +164,10 @@ class Ticket(Base):
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), onupdate=func.now())
 
+    # Product context captured from AI conversations (product-based retrieval).
+    product_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    product_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
+
     customer: Mapped["Customer"] = relationship(back_populates="tickets")
     category: Mapped[Optional["TicketCategory"]] = relationship(back_populates="tickets")
     priority: Mapped[Optional["TicketPriority"]] = relationship(back_populates="tickets")
@@ -273,6 +277,19 @@ class KnowledgeDocument(Base):
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), onupdate=func.now())
     approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Product metadata used for product-based retrieval.
+    product_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, index=True)
+    product_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    # Document processing lifecycle: UPLOADED -> PROCESSING -> PROCESSED / FAILED.
+    processing_status: Mapped[str] = mapped_column(String(50), nullable=False, server_default="UPLOADED", index=True)
+    processing_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    original_filename: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+
+    # Internal documents are never exposed through the customer-facing chatbot.
+    internal: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     created_by: Mapped[Optional["User"]] = relationship(foreign_keys=[created_by_id])
     approved_by: Mapped[Optional["User"]] = relationship(foreign_keys=[approved_by_id])

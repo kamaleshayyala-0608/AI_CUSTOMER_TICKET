@@ -32,6 +32,8 @@ export default function CustomerChat() {
     ai_summary?: string;
     suggested_category?: string;
     suggested_priority?: string;
+    product_name?: string;
+    product_id?: string;
     escalation_reason?: string;
     conversation_id: string;
   } | null>(null);
@@ -105,12 +107,15 @@ export default function CustomerChat() {
       // Pre-fill ticket draft data (kept hidden until customer indicates issue is unresolved).
       if (res.data.escalation_suggested && res.data.classification) {
         const cls = res.data.classification;
+        const product = res.data.identified_product || {};
         setTicketDraft({
           subject: cls.summary || `Support request from AI chat`,
           description: `Customer issue discussed in AI conversation.\n\nCustomer message: ${input}\n\nAI response: ${aiMessage.content}\n\n${cls.troubleshooting_steps && cls.troubleshooting_steps.length > 0 ? 'Troubleshooting attempted (per knowledge base):\n- ' + cls.troubleshooting_steps.join('\n- ') : ''}`,
           ai_summary: cls.summary,
           suggested_category: cls.category,
           suggested_priority: cls.priority,
+          product_name: product.product_name,
+          product_id: product.product_id,
           escalation_reason: res.data.escalation_reason,
           conversation_id: res.data.conversation_id,
         });
@@ -166,6 +171,8 @@ export default function CustomerChat() {
         ai_summary: ticketDraft.ai_summary,
         suggested_category: ticketDraft.suggested_category,
         suggested_priority: ticketDraft.suggested_priority,
+        product_name: ticketDraft.product_name,
+        product_id: ticketDraft.product_id,
         escalation_reason: ticketDraft.escalation_reason,
       });
       setTicketCreated({ ticketNumber: res.data.ticket_number, ticketId: res.data.ticket_id });

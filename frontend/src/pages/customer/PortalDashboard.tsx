@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Search, Ticket as TicketIcon, Clock, CheckCircle, MessageCircle, BookOpen, Phone, User, Filter, ChevronRight } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useNavigate } from 'react-router-dom';
 import { ticketService } from '@/services/ticketService';
 import { Badge } from '@/components/Badge';
 import { Button } from '@/components/Button';
@@ -26,6 +27,7 @@ interface Ticket {
 
 export default function PortalDashboard() {
   const { user } = useAuth();
+  const navigate = useNavigate();
 const [tickets, setTickets] = useState<Ticket[]>([]);
 const [filteredTickets, setFilteredTickets] = useState<Ticket[]>([]);
 const [statusFilter, setStatusFilter] = useState<TicketStatus>('All');
@@ -175,7 +177,7 @@ useEffect(() => {
               <Button onClick={() => setCreateModalOpen(true)} className="bg-[#2563EB] text-white hover:bg-blue-600 shadow-sm">
                 <Plus className="w-4 h-4 mr-2" /> + Raise a New Ticket
               </Button>
-              <Button variant="outline" className="text-gray-700 hover:bg-gray-50 shadow-sm">
+              <Button variant="outline" className="text-gray-700 hover:bg-gray-50 shadow-sm" onClick={() => navigate('/customer/chat')}>
                 <MessageCircle className="w-4 h-4 mr-2" /> Ask AI Assistant
               </Button>
             </div>

@@ -86,6 +86,8 @@ class TicketBase(BaseModel):
     description: Optional[str] = None
     category_id: Optional[str] = None
     priority_id: Optional[str] = None
+    product_name: Optional[str] = Field(None, max_length=200)
+    product_id: Optional[str] = Field(None, max_length=100)
 
 
 class TicketCreate(TicketBase):

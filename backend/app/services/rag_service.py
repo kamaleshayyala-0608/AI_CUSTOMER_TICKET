@@ -58,16 +58,29 @@ class RAGService:
             logger.warning(f"pgvector availability check failed: {e}")
             return False
 
-    def semantic_search(self, query: str, limit: int = RAG_TOP_K, threshold: float = RAG_SIMILARITY_THRESHOLD) -> List[Dict[str, Any]]:
+    def semantic_search(
+        self,
+        query: str,
+        limit: int = RAG_TOP_K,
+        threshold: float = RAG_SIMILARITY_THRESHOLD,
+        product_id: Optional[str] = None,
+        product_name: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         """Retrieve relevant chunks from APPROVED knowledge documents only.
 
         Uses hybrid retrieval: semantic similarity + keyword matching.
         Results are combined, deduplicated, and ranked.
 
+        When product_id or product_name is supplied, results are scoped to
+        documents matching that product to improve retrieval accuracy.
+
         Diagnostic logs record the question, embedding dimension, result count,
         retrieved document ids, similarities, and approval status.
         """
-        logger.info(f"RAG hybrid_search: query='{query}' limit={limit} threshold={threshold}")
+        logger.info(
+            f"RAG hybrid_search: query='{query}' limit={limit} threshold={threshold} "
+            f"product_id={product_id} product_name={product_name}"
+        )
 
         query_embedding = self.embedding.embed(query)
         embedding_dim = len(query_embedding) if query_embedding else 0
@@ -84,18 +97,28 @@ class RAGService:
         # Get semantic results
         if self._pgvector_available():
             try:
-                semantic_results = self._pgvector_search(query_embedding, limit * 2, threshold)
+                semantic_results = self._pgvector_search(
+                    query_embedding, limit * 2, threshold,
+                    product_id=product_id, product_name=product_name,
+                )
                 logger.debug(f"RAG pgvector semantic results: {len(semantic_results)}")
             except Exception as e:
                 logger.warning(f"pgvector search failed, falling back to Python scan: {e}")
-                semantic_results = self._python_search(query_embedding, limit * 2, threshold)
+                semantic_results = self._python_search(
+                    query_embedding, limit * 2, threshold,
+                    product_id=product_id, product_name=product_name,
+                )
         else:
-            semantic_results = self._python_search(query_embedding, limit * 2, threshold)
+            semantic_results = self._python_search(
+                query_embedding, limit * 2, threshold,
+                product_id=product_id, product_name=product_name,
+            )
 
         logger.debug(f"RAG semantic results before keyword boost: {len(semantic_results)}")
 
         # Get keyword-based results to supplement semantic search
-        keyword_results = self._keyword_search(keywords, limit * 2)
+        keyword_results = self._keyword_search(keywords, limit * 2,
+                                               product_id=product_id, product_name=product_name)
         logger.debug(f"RAG keyword results: {len(keyword_results)}")
 
         # Combine and deduplicate
@@ -158,12 +181,20 @@ class RAGService:
         keywords = {w for w in words if w not in stop_words}
         return keywords
 
-    def _keyword_search(self, keywords: Set[str], limit: int) -> List[Dict[str, Any]]:
+    def _keyword_search(self, keywords: Set[str], limit: int,
+                        product_id: Optional[str] = None,
+                        product_name: Optional[str] = None) -> List[Dict[str, Any]]:
         """Search approved documents by keyword matching against title and content."""
         if not keywords:
             return []
 
-        approved_docs = self.doc_repo.get_approved()
+        q = self.db.query(KnowledgeDocument).filter(KnowledgeDocument.status == "APPROVED")
+        q = q.filter(KnowledgeDocument.internal == False)  # noqa: E712
+        if product_id:
+            q = q.filter(KnowledgeDocument.product_id == product_id)
+        if product_name:
+            q = q.filter(KnowledgeDocument.product_name.ilike(f"%{product_name}%"))
+        approved_docs = q.all()
         if not approved_docs:
             return []
 
@@ -245,19 +276,24 @@ class RAGService:
 
         return list(combined.values())
 
-    def _pgvector_search(self, query_embedding, limit: int, threshold: float) -> List[Dict[str, Any]]:
-        rows = (
+    def _pgvector_search(self, query_embedding, limit: int, threshold: float,
+                         product_id: Optional[str] = None,
+                         product_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        q = (
             self.db.query(
                 KnowledgeChunk,
                 KnowledgeChunk.embedding.op("<=>")(query_embedding).label("distance"),
             )
             .join(KnowledgeDocument, KnowledgeChunk.document_id == KnowledgeDocument.id)
             .filter(KnowledgeDocument.status == "APPROVED")
+            .filter(KnowledgeDocument.internal == False)  # noqa: E712
             .filter(KnowledgeChunk.embedding.is_not(None))
-            .order_by("distance")
-            .limit(limit)
-            .all()
         )
+        if product_id:
+            q = q.filter(KnowledgeDocument.product_id == product_id)
+        if product_name:
+            q = q.filter(KnowledgeDocument.product_name.ilike(f"%{product_name}%"))
+        rows = q.order_by("distance").limit(limit).all()
 
         results = []
         filtered_out = 0
@@ -284,8 +320,16 @@ class RAGService:
             logger.info(f"RAG pgvector: filtered out {filtered_out} chunks below threshold={threshold}")
         return results
 
-    def _python_search(self, query_embedding, limit: int, threshold: float) -> List[Dict[str, Any]]:
-        approved_docs = self.doc_repo.get_approved()
+    def _python_search(self, query_embedding, limit: int, threshold: float,
+                       product_id: Optional[str] = None,
+                       product_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        q = self.db.query(KnowledgeDocument).filter(KnowledgeDocument.status == "APPROVED")
+        q = q.filter(KnowledgeDocument.internal == False)  # noqa: E712
+        if product_id:
+            q = q.filter(KnowledgeDocument.product_id == product_id)
+        if product_name:
+            q = q.filter(KnowledgeDocument.product_name.ilike(f"%{product_name}%"))
+        approved_docs = q.all()
         if not approved_docs:
             logger.debug("RAG python_search: no approved documents")
             return []
@@ -370,7 +414,12 @@ class RAGService:
                 chunk_index=idx,
                 content=chunk_text,
                 embedding=embedding,
-                metadata_={"document_title": document.title, "category": document.category},
+                metadata_={
+                    "document_title": document.title,
+                    "category": document.category,
+                    "product_name": document.product_name,
+                    "product_id": document.product_id,
+                },
             )
             self.chunk_repo.create(chunk)
         return len(chunks)
@@ -392,3 +441,17 @@ class RAGService:
         if current:
             chunks.append(" ".join(current))
         return chunks
+
+    def list_products(self) -> List[Dict[str, Optional[str]]]:
+        """Distinct product_name/product_id pairs indexed in approved documents."""
+        rows = (
+            self.db.query(
+                KnowledgeDocument.product_name, KnowledgeDocument.product_id,
+            )
+            .filter(KnowledgeDocument.status == "APPROVED")
+            .filter(KnowledgeDocument.internal == False)  # noqa: E712
+            .filter(KnowledgeDocument.product_id.is_not(None))
+            .distinct()
+            .all()
+        )
+        return [{"product_name": r[0], "product_id": r[1]} for r in rows]

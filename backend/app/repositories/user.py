@@ -40,6 +40,9 @@ class RoleRepository:
     def get_by_name(self, name: str) -> Optional[Role]:
         return self.db.query(Role).filter(Role.name == name).first()
 
+    def get_by_id(self, role_id: UUID) -> Optional[Role]:
+        return self.db.query(Role).filter(Role.id == role_id).first()
+
     def get_all(self) -> List[Role]:
         return self.db.query(Role).all()
 

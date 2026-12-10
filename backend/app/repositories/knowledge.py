@@ -17,6 +17,8 @@ class KnowledgeDocumentRepository:
         limit: int = 100,
         status: Optional[str] = None,
         category: Optional[str] = None,
+        product_id: Optional[str] = None,
+        product_name: Optional[str] = None,
         search: Optional[str] = None,
     ) -> List[KnowledgeDocument]:
         query = self.db.query(KnowledgeDocument)
@@ -24,12 +26,22 @@ class KnowledgeDocumentRepository:
             query = query.filter(KnowledgeDocument.status == status)
         if category:
             query = query.filter(KnowledgeDocument.category == category)
+        if product_id:
+            query = query.filter(KnowledgeDocument.product_id == product_id)
+        if product_name:
+            query = query.filter(KnowledgeDocument.product_name.ilike(f"%{product_name}%"))
         if search:
             query = query.filter(KnowledgeDocument.title.ilike(f"%{search}%"))
         return query.offset(skip).limit(limit).all()
 
     def get_approved(self) -> List[KnowledgeDocument]:
         return self.db.query(KnowledgeDocument).filter(KnowledgeDocument.status == "APPROVED").all()
+
+    def exists_by_title_and_product(self, title: str, product_id: Optional[str] = None) -> bool:
+        query = self.db.query(KnowledgeDocument).filter(KnowledgeDocument.title == title)
+        if product_id:
+            query = query.filter(KnowledgeDocument.product_id == product_id)
+        return query.first() is not None
 
     def create(self, doc: KnowledgeDocument) -> KnowledgeDocument:
         self.db.add(doc)

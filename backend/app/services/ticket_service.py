@@ -64,6 +64,8 @@ class TicketService:
             ai_summary=ai_summary,
             suggested_category=suggested_category,
             suggested_priority=suggested_priority,
+            product_name=data.get("product_name"),
+            product_id=data.get("product_id"),
             source=source,
         )
         self.ticket_repo.create(ticket)

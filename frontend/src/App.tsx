@@ -19,6 +19,8 @@ import AdminDashboard from '@/pages/admin/Dashboard';
 import AdminUsers from '@/pages/admin/Users';
 import AdminRoles from '@/pages/admin/Roles';
 import AdminKnowledge from '@/pages/admin/Knowledge';
+import AdminTickets from '@/pages/admin/Tickets';
+import AdminAiUsage from '@/pages/admin/AiUsage';
 import AdminSLA from '@/pages/admin/SLA';
 import AdminAuditLogs from '@/pages/admin/AuditLogs';
 import UnauthorizedPage from '@/pages/Unauthorized';
@@ -44,6 +46,8 @@ const router = createBrowserRouter([
       { path: 'admin/users', element: <ProtectedRoute roles={['Administrator']}><AdminUsers /></ProtectedRoute> },
       { path: 'admin/roles', element: <ProtectedRoute roles={['Administrator']}><AdminRoles /></ProtectedRoute> },
       { path: 'admin/knowledge', element: <ProtectedRoute roles={['Administrator', 'Manager']}><AdminKnowledge /></ProtectedRoute> },
+      { path: 'admin/tickets', element: <ProtectedRoute roles={['Administrator', 'Manager']}><AdminTickets /></ProtectedRoute> },
+      { path: 'admin/ai-usage', element: <ProtectedRoute roles={['Administrator', 'Manager']}><AdminAiUsage /></ProtectedRoute> },
       { path: 'admin/sla', element: <ProtectedRoute roles={['Administrator', 'Manager']}><AdminSLA /></ProtectedRoute> },
       { path: 'admin/audit-logs', element: <ProtectedRoute roles={['Administrator']}><AdminAuditLogs /></ProtectedRoute> },
     ],

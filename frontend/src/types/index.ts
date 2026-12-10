@@ -61,6 +61,8 @@ export interface Ticket {
   ai_summary?: string;
   suggested_category?: string;
   suggested_priority?: string;
+  product_name?: string;
+  product_id?: string;
   sla_status?: string;
   first_response_at?: string;
   resolved_at?: string;
@@ -102,7 +104,21 @@ export interface KnowledgeDocument {
   document_type?: string;
   status: string;
   version: string;
+  product_name?: string;
+  product_id?: string;
+  description?: string;
+  processing_status?: string;
+  processing_error?: string;
+  original_filename?: string;
+  file_path?: string;
+  mime_type?: string;
+  file_size?: number;
+  internal?: boolean;
+  created_by_id?: string;
+  approved_by_id?: string;
   created_at?: string;
+  updated_at?: string;
+  approved_at?: string;
 }
 
 export interface KnowledgeSource {

@@ -80,6 +80,7 @@ async def chat(req: ChatMessageRequest, current_user=Depends(get_current_user), 
         escalation_suggested=result["escalation_suggested"],
         escalation_reason=result.get("escalation_reason"),
         classification=classification,
+        identified_product=result.get("identified_product"),
     )
 
 
@@ -173,7 +174,9 @@ def submit_ticket_from_ai(draft: TicketDraftFromAI, current_user=Depends(get_cur
     priority = db.query(TicketPriority).filter(TicketPriority.name == draft.suggested_priority).first() if draft.suggested_priority else None
     ticket_in = TicketCreate(subject=draft.subject, description=draft.description,
                              category_id=str(category.id) if category else None,
-                             priority_id=str(priority.id) if priority else None)
+                             priority_id=str(priority.id) if priority else None,
+                             product_name=draft.product_name,
+                             product_id=draft.product_id)
     service = TicketService(db)
     ticket = service.create_ticket(
         customer.id, ticket_in.model_dump(),

@@ -5,7 +5,6 @@ import json
 import re
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Optional
-
 from app.core.config import settings
 from app.services.rag_service import RAGService, RAG_SIMILARITY_THRESHOLD as _RAG_SIMILARITY_THRESHOLD, RAG_TOP_K as _RAG_TOP_K
 from app.repositories.ai import AIMessageRepository
@@ -200,8 +199,18 @@ Respond to the customer's latest message using the retrieved knowledge above and
         return await self.llm.generate(messages)
 
     async def chat(self, customer_id: str, message: str, conversation_id: Optional[str] = None) -> Dict[str, Any]:
+        # Identify the product referenced in the customer's question so retrieval
+        # can be scoped to the relevant product documents.
+        identified_product = self._identify_product(message)
+
         # Retrieve relevant knowledge from approved documents only.
-        sources = self.rag.semantic_search(message, limit=_RAG_TOP_K, threshold=_RAG_SIMILARITY_THRESHOLD)
+        sources = self.rag.semantic_search(
+            message,
+            limit=_RAG_TOP_K,
+            threshold=_RAG_SIMILARITY_THRESHOLD,
+            product_id=identified_product.get("product_id") if identified_product else None,
+            product_name=identified_product.get("product_name") if identified_product else None,
+        )
 
         knowledge_text = "\n\n".join(
             f"Source: [{s['document_title']}] ({s['category'] or 'general'})\n{s['content']}"
@@ -279,7 +288,29 @@ Respond to the customer's latest message using the retrieved knowledge above and
             "is_resolution": is_resolution,
             "is_escalation_request": is_escalation_request,
             "is_not_resolved": is_not_resolved,
+            "identified_product": identified_product,
         }
+
+    @staticmethod
+    def _identify_product(message: str) -> Optional[Dict[str, Optional[str]]]:
+        """Identify the product name or product ID referenced in a customer query.
+
+        1. Explicit product id pattern such as PROD-101.
+        2. Case-insensitive substring match against indexed product names.
+        """
+        msg = message
+        match = re.search(r"\b[A-Z]{2,}-\d+\b", msg)
+        if match:
+            return {"product_id": match.group(0), "product_name": None}
+        try:
+            products = RAGService().list_products()
+        except Exception:
+            products = []
+        for p in products:
+            name = p.get("product_name")
+            if name and name.lower() in msg.lower():
+                return {"product_name": name, "product_id": p.get("product_id")}
+        return None
 
     async def classify_issue(self, message: str, knowledge_context: str = "") -> Dict[str, Any]:
         """Classify an incoming customer issue into category, priority, summary, troubleshooting steps."""

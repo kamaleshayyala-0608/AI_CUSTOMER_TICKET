@@ -2,8 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import get_current_user, require_role
+from app.services.auth_service import hash_password
 from app.repositories.user import UserRepository, RoleRepository
-from app.models import User, Role
+from app.repositories.customer import CustomerRepository
+from app.models import User, Role, Customer, Agent
 from app.schemas.auth import UserCreate, UserOut, UserUpdate, RoleCreate, RoleOut, RoleUpdate
 
 router = APIRouter()
@@ -17,11 +19,45 @@ def list_users(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
 @router.post("/", response_model=UserOut, status_code=status.HTTP_201_CREATED,
              dependencies=[Depends(require_role(["Administrator"]))])
 def create_user(user_in: UserCreate, db: Session = Depends(get_db)):
+    """Administrator-controlled creation of a staff/customer account.
+
+    This is the only backend path that can create Agent, Manager or
+    Administrator accounts. Public self-registration (/auth/register) is
+    restricted to the Customer role and ignores any client-supplied role.
+    """
     repo = UserRepository(db)
     if repo.get_by_email(user_in.email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
-    user = User(email=user_in.email, password_hash="", full_name=user_in.full_name, role_id=user_in.role_id)
-    return repo.create(user)
+    role = RoleRepository(db).get_by_id(user_in.role_id) if user_in.role_id else None
+    if not role:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role")
+    user = User(
+        email=user_in.email,
+        password_hash=hash_password(user_in.password),
+        full_name=user_in.full_name,
+        role_id=role.id,
+        is_active=True,
+        is_verified=True,
+    )
+    created = repo.create(user)
+
+    # Create the role-specific profile so the account is usable end-to-end.
+    display_name = user_in.full_name or user_in.email
+    if role.name == "Customer":
+        if not CustomerRepository(db).get_by_user_id(created.id):
+            CustomerRepository(db).create(Customer(
+                user_id=created.id, name=display_name, email=user_in.email,
+                account_status="active",
+            ))
+    elif role.name == "Agent":
+        existing_agent = db.query(Agent).filter(Agent.user_id == created.id).first()
+        if not existing_agent:
+            db.add(Agent(
+                user_id=created.id, name=display_name, email=user_in.email,
+                is_available=True, max_concurrent_tickets=5,
+            ))
+            db.commit()
+    return created
 
 
 @router.get("/{user_id}", response_model=UserOut, dependencies=[Depends(require_role(["Administrator", "Manager"]))])

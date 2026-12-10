@@ -32,6 +32,7 @@ class ChatMessageResponse(BaseModel):
     escalation_suggested: bool = False
     escalation_reason: Optional[str] = None
     classification: Optional[AIClassification] = None
+    identified_product: Optional[dict] = None
 
 
 class ConversationOut(BaseModel):
@@ -76,3 +77,5 @@ class TicketDraftFromAI(BaseModel):
     conversation_id: str
     ai_summary: Optional[str] = None
     escalation_reason: Optional[str] = None
+    product_name: Optional[str] = Field(None, max_length=200)
+    product_id: Optional[str] = Field(None, max_length=100)
