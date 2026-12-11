@@ -3,6 +3,10 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings
 
+# Absolute upload directory rooted at the backend package so it resolves
+# correctly regardless of the working directory uvicorn is launched from.
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 
 class Settings(BaseSettings):
     APP_ENV: str = "development"
@@ -17,7 +21,7 @@ class Settings(BaseSettings):
     N8N_WEBHOOK_SECRET: str = ""
     N8N_API_KEY: str = ""
     MAX_UPLOAD_SIZE_MB: int = 10
-    UPLOAD_DIR: str = "backend/uploads"
+    UPLOAD_DIR: str = os.path.join(BACKEND_DIR, "uploads")
 
     # LLM provider selection: "ollama" (the only supported provider)
     LLM_PROVIDER: str = "ollama"
