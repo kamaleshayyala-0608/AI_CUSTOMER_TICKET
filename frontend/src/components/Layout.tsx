@@ -1,4 +1,4 @@
-import { User as UserIcon, Shield, Ticket, Users, BarChart3, Settings, FileText, Bell, LogOut, LayoutDashboard, Ticket as TicketIcon } from 'lucide-react';
+import { User as UserIcon, Shield, Ticket, Users, BarChart3, FileText, Bell, LogOut, LayoutDashboard, Ticket as TicketIcon } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Link, useLocation } from 'react-router-dom';
 import { useState } from 'react';
@@ -28,7 +28,6 @@ const navItems: Record<string, { label: string; href: string; icon: any }[]> = {
     { label: 'Knowledge', href: '/admin/knowledge', icon: FileText },
     { label: 'SLA', href: '/admin/sla', icon: Bell },
     { label: 'Audit Logs', href: '/admin/audit-logs', icon: FileText },
-    { label: 'Settings', href: '/admin/settings', icon: Settings },
   ],
 };
 

@@ -44,6 +44,7 @@ const router = createBrowserRouter([
       { path: 'manager/dashboard', element: <ProtectedRoute roles={['Manager', 'Administrator']}><ManagerDashboard /></ProtectedRoute> },
       { path: 'manager/tickets', element: <ProtectedRoute roles={['Manager', 'Administrator']}><ManagerTickets /></ProtectedRoute> },
       { path: 'manager/agents', element: <ProtectedRoute roles={['Manager', 'Administrator']}><ManagerAgents /></ProtectedRoute> },
+      { path: 'manager/sla', element: <ProtectedRoute roles={['Administrator', 'Manager']}><AdminSLA /></ProtectedRoute> },
       { path: 'admin/dashboard', element: <ProtectedRoute roles={['Administrator']}><AdminDashboard /></ProtectedRoute> },
       { path: 'admin/users', element: <ProtectedRoute roles={['Administrator']}><AdminUsers /></ProtectedRoute> },
       { path: 'admin/roles', element: <ProtectedRoute roles={['Administrator']}><AdminRoles /></ProtectedRoute> },
