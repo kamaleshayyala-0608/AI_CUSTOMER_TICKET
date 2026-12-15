@@ -50,7 +50,7 @@ export default function ManagerTickets() {
                   <td className="px-4 py-3">{t.priority?.name || '-'}</td>
                   <td className="px-4 py-3">{t.assigned_agent_id || 'Unassigned'}</td>
                   <td className="px-4 py-3">{t.sla_status || 'ON_TRACK'}</td>
-                  <td className="px-4 py-3"><Button size="sm" href={`/agent/tickets/${t.id}`}>Open</Button></td>
+                  <td className="px-4 py-3"><Button size="sm" href={`/manager/tickets/${t.id}`}>Open</Button></td>
                 </tr>
               ))
             )}

@@ -15,6 +15,7 @@ import AgentTickets from '@/pages/agent/Tickets';
 import AgentTicketDetail from '@/pages/agent/TicketDetail';
 import ManagerDashboard from '@/pages/manager/Dashboard';
 import ManagerTickets from '@/pages/manager/Tickets';
+import ManagerTicketDetail from '@/pages/manager/TicketDetail';
 import ManagerAgents from '@/pages/manager/Agents';
 import AdminDashboard from '@/pages/admin/Dashboard';
 import AdminUsers from '@/pages/admin/Users';
@@ -43,6 +44,7 @@ const router = createBrowserRouter([
       { path: 'agent/tickets/:id', element: <ProtectedRoute roles={['Agent', 'Manager', 'Administrator']}><AgentTicketDetail /></ProtectedRoute> },
       { path: 'manager/dashboard', element: <ProtectedRoute roles={['Manager', 'Administrator']}><ManagerDashboard /></ProtectedRoute> },
       { path: 'manager/tickets', element: <ProtectedRoute roles={['Manager', 'Administrator']}><ManagerTickets /></ProtectedRoute> },
+      { path: 'manager/tickets/:id', element: <ProtectedRoute roles={['Manager', 'Administrator']}><ManagerTicketDetail /></ProtectedRoute> },
       { path: 'manager/agents', element: <ProtectedRoute roles={['Manager', 'Administrator']}><ManagerAgents /></ProtectedRoute> },
       { path: 'manager/sla', element: <ProtectedRoute roles={['Administrator', 'Manager']}><AdminSLA /></ProtectedRoute> },
       { path: 'admin/dashboard', element: <ProtectedRoute roles={['Administrator']}><AdminDashboard /></ProtectedRoute> },

@@ -21,6 +21,7 @@ export const reportService = {
 
 export const adminService = {
   listUsers: () => api.get('/users/'),
+  listAgents: () => api.get('/users/agents'),
   listRoles: () => api.get('/users/roles/'),
   createRole: (data: any) => api.post('/users/roles/', data),
   createUser: (data: any) => api.post('/users/', data),

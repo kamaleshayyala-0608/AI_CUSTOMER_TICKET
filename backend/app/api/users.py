@@ -10,7 +10,26 @@ from app.schemas.auth import UserCreate, UserOut, UserUpdate, RoleCreate, RoleOu
 
 router = APIRouter()
 
-
+@router.get("/agents", response_model=list[dict], dependencies=[Depends(require_role(["Administrator", "Manager"]))])
+def list_agents(db: Session = Depends(get_db)):
+    """Return active support agents available for ticket assignment."""
+    agents = (
+        db.query(Agent)
+        .join(Agent.user)
+        .filter(Agent.is_available == True, User.is_active == True)
+        .all()
+    )
+    return [
+        {
+            "id": str(a.id),
+            "user_id": str(a.user_id),
+            "name": a.name or (a.user.full_name if a.user else None),
+            "email": a.email or (a.user.email if a.user else None),
+            "is_available": a.is_available,
+        }
+        for a in agents
+    ]
+from app.schemas.auth import UserCreate, UserOut, UserUpdate, RoleCreate, RoleOut, RoleUpdate
 @router.get("/", response_model=list[UserOut], dependencies=[Depends(require_role(["Administrator", "Manager"]))])
 def list_users(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     return UserRepository(db).get_all(skip, limit)
