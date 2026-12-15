@@ -14,7 +14,7 @@ from app.db.base import Base
 from app.models import (
     Role, User, Customer, Agent, Ticket, TicketCategory, TicketPriority,
     TicketStatus, SLARule, TicketAttachment, TicketComment, SLARecord,
-    Notification, TicketStatusHistory,
+    Notification, TicketStatusHistory, TicketAssignment,
 )
 from app.services.auth_service import hash_password
 
@@ -47,7 +47,7 @@ def seed(db: Session):
         TicketCategory.__table__, TicketPriority.__table__, TicketStatus.__table__,
         SLARule.__table__, Ticket.__table__, TicketComment.__table__,
         TicketAttachment.__table__, SLARecord.__table__, Notification.__table__,
-        TicketStatusHistory.__table__,
+        TicketStatusHistory.__table__, TicketAssignment.__table__,
     ]
     for t in tables:
         t.create(bind=engine)
@@ -65,12 +65,15 @@ def seed(db: Session):
 
     customer_user = create_user("customer@example.com", "Customer123!", "Demo Customer", "Customer")
     agent_user = create_user("agent@example.com", "Agent123!", "Support Agent", "Agent")
+    manager_user = create_user("manager@example.com", "Manager123!", "Demo Manager", "Manager")
 
     db.add(Customer(id=uuid.uuid4(), user_id=customer_user.id, name="Demo Customer",
                     email="customer@example.com", account_status="active"))
-    db.add(Agent(id=uuid.uuid4(), user_id=agent_user.id, employee_id="AGT-001",
-                 name="Support Agent", email="agent@example.com"))
+    agent_profile = Agent(id=uuid.uuid4(), user_id=agent_user.id, employee_id="AGT-001",
+                         name="Support Agent", email="agent@example.com")
+    db.add(agent_profile)
     db.commit()
+    db.refresh(agent_profile)
 
     statuses = {}
     for name in ["NEW", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "REOPENED"]:
@@ -83,9 +86,11 @@ def seed(db: Session):
     c = TicketCategory(id=uuid.uuid4(), name="Technical Issue")
     db.add(c); db.commit(); db.refresh(c)
 
+    agent_profile_id = agent_profile.id
     db.expunge_all()
     return {
         "customer_user": customer_user, "agent_user": agent_user,
+        "agent_profile_id": agent_profile_id,
         "statuses": statuses, "priority": p, "category": c,
     }
 
@@ -133,7 +138,6 @@ def test_phase1_ticket_workflow():
     assert ticket["priority"]["name"] == "MEDIUM"
     assert ticket["status"]["name"] == "NEW"
     ticket_id = ticket["id"]
-
     # 3. list tickets serialized through TicketOut with status
     r = client.get("/api/tickets/", headers=auth_header(token))
     assert r.status_code == 200, r.text
@@ -141,6 +145,12 @@ def test_phase1_ticket_workflow():
     assert any(i["id"] == ticket_id for i in items)
     item = next(i for i in items if i["id"] == ticket_id)
     assert item["status"]["name"] == "NEW"
+
+    # 3b. manager assigns ticket to agent
+    manager_token = login("manager@example.com", "Manager123!")
+    r = client.post(f"/api/tickets/{ticket_id}/assign", json={"agent_id": str(data["agent_profile_id"])},
+                    headers=auth_header(manager_token))
+    assert r.status_code == 200, r.text
 
     # 4. agent moves NEW -> IN_PROGRESS -> RESOLVED
     agent_token = login("agent@example.com", "Agent123!")

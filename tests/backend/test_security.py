@@ -270,10 +270,10 @@ def test_change_status_role_and_scope():
                     headers=auth_header(tokens["agent"]))
     assert r.status_code == 200, r.text
 
-    # Agent can change status on unassigned ticket
+    # Agent cannot change status on unassigned ticket (strict isolation)
     r = client.post(f"/api/tickets/{unassigned_tid}/status", json={"status_id": data["status_ids"]["IN_PROGRESS"]},
                     headers=auth_header(tokens["agent"]))
-    assert r.status_code == 200, r.text
+    assert r.status_code == 403, r.text
 
     # Manager and Administrator can
     for role in ["manager", "administrator"]:

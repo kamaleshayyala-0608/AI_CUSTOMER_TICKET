@@ -39,7 +39,7 @@ def _enforce_agent_ticket_scope(ticket, current_user):
     role_name = current_user.role.name if current_user.role else None
     if role_name == "Agent":
         agent_id = current_user.agent.id if current_user.agent else None
-        if ticket.assigned_agent_id not in (agent_id, None):
+        if ticket.assigned_agent_id != agent_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your ticket")
 
 
@@ -78,11 +78,19 @@ def list_tickets(
     repo = TicketRepository(db)
     cust_repo = CustomerRepository(db)
     customer_id = None
+    agent_filter_id = None
     if current_user.role and current_user.role.name == "Customer":
         customer = cust_repo.get_by_user_id(current_user.id)
         if not customer:
             return {"items": [], "total": 0, "page": page, "page_size": page_size, "pages": 0}
         customer_id = customer.id
+    elif current_user.role and current_user.role.name == "Agent":
+        # Strict agent isolation: only tickets assigned to this agent.
+        agent_profile = getattr(current_user, "agent", None)
+        if agent_profile:
+            agent_filter_id = agent_profile.id
+        else:
+            return {"items": [], "total": 0, "page": page, "page_size": page_size, "pages": 0}
     elif customer:
         c = cust_repo.get_by_email(customer) if "@" in customer else cust_repo.get_by_id(uuid.UUID(customer))
         if c:
@@ -92,6 +100,7 @@ def list_tickets(
         skip=(page - 1) * page_size,
         limit=page_size,
         customer_id=customer_id,
+        assigned_agent_id=agent_filter_id,
         status=status,
         priority=priority,
         category=category,
@@ -131,6 +140,8 @@ def get_ticket(ticket_id: str, current_user=Depends(get_current_user), db: Sessi
         customer = CustomerRepository(db).get_by_user_id(current_user.id)
         if not customer or ticket.customer_id != customer.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your ticket")
+    elif current_user.role and current_user.role.name == "Agent":
+        _enforce_agent_ticket_scope(ticket, current_user)
     return ticket
 
 
@@ -164,6 +175,16 @@ def assign_ticket(ticket_id: str, assign: TicketAssign, current_user=Depends(get
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
     ticket.assigned_agent_id = uuid.UUID(assign.agent_id)
+    # Move ticket to ASSIGNED status if it is currently unassigned/NEW.
+    assigned_status = db.query(TicketStatus).filter(TicketStatus.name == "ASSIGNED").first()
+    if assigned_status and (not ticket.status or ticket.status.name in ("NEW", "REOPENED")):
+        from_status_id = ticket.status_id
+        ticket.status_id = assigned_status.id
+        TicketStatusHistoryRepository(db).create(TicketStatusHistory(
+            id=uuid.uuid4(), ticket_id=ticket.id, from_status_id=from_status_id,
+            to_status_id=assigned_status.id, changed_by_id=current_user.id,
+            changed_at=datetime.now(timezone.utc), reason="Assigned by manager"
+        ))
     repo.update(ticket)
     existing = TicketAssignmentRepository(db).get_active(ticket.id)
     if existing:
@@ -227,6 +248,8 @@ def add_comment(ticket_id: str, comment: TicketCommentCreate, current_user=Depen
         customer = CustomerRepository(db).get_by_user_id(current_user.id)
         if not customer or ticket.customer_id != customer.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your ticket")
+    elif current_user.role and current_user.role.name == "Agent":
+        _enforce_agent_ticket_scope(ticket, current_user)
     c = TicketComment(
         id=uuid.uuid4(), ticket_id=ticket.id, author_id=current_user.id,
         author_type=(current_user.role.name if current_user.role else "user"),
@@ -264,6 +287,8 @@ def list_comments(ticket_id: str, current_user=Depends(get_current_user), db: Se
         customer = CustomerRepository(db).get_by_user_id(current_user.id)
         if not customer or ticket.customer_id != customer.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your ticket")
+    elif current_user.role and current_user.role.name == "Agent":
+        _enforce_agent_ticket_scope(ticket, current_user)
     comments = TicketCommentRepository(db).get_by_ticket(uuid.UUID(ticket_id))
     if current_user.role and current_user.role.name == "Customer":
         comments = [c for c in comments if not c.is_internal]
@@ -288,6 +313,8 @@ def upload_attachment(ticket_id: str, file: UploadFile = File(...), current_user
         customer = CustomerRepository(db).get_by_user_id(current_user.id)
         if not customer or ticket.customer_id != customer.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your ticket")
+    elif current_user.role and current_user.role.name == "Agent":
+        _enforce_agent_ticket_scope(ticket, current_user)
     stored_path = save_upload(file, ticket_id)
     att = TicketAttachment(
         id=uuid.uuid4(), ticket_id=ticket.id, uploaded_by_id=current_user.id,
