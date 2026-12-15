@@ -1,7 +1,10 @@
 from typing import Optional, List
 from uuid import UUID
 from sqlalchemy.orm import Session
-from app.models import AIConversation, AIMessage, AIFeedback, Notification, AuditLog
+from app.models import (
+    AIConversation, AIMessage, AIFeedback, Notification,
+    EmailNotificationHistory, AuditLog,
+)
 
 
 class AIConversationRepository:
@@ -109,5 +112,38 @@ class AuditLogRepository:
             .order_by(AuditLog.timestamp.desc())
             .offset(skip)
             .limit(limit)
+            .all()
+        )
+
+
+class EmailNotificationHistoryRepository:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def create(self, record: EmailNotificationHistory) -> EmailNotificationHistory:
+        self.db.add(record)
+        self.db.commit()
+        self.db.refresh(record)
+        return record
+
+    def get_by_idempotency_key(self, key: str) -> Optional[EmailNotificationHistory]:
+        return self.db.query(EmailNotificationHistory).filter(EmailNotificationHistory.idempotency_key == key).first()
+
+    def get_by_ticket_and_type(self, ticket_id: UUID, notification_type: str) -> List[EmailNotificationHistory]:
+        return (
+            self.db.query(EmailNotificationHistory)
+            .filter(EmailNotificationHistory.ticket_id == ticket_id)
+            .filter(EmailNotificationHistory.notification_type == notification_type)
+            .all()
+        )
+
+    def get_recent_reminders(self, ticket_id: UUID, notification_type: str, hours: int = 24) -> List[EmailNotificationHistory]:
+        from datetime import datetime, timezone, timedelta
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+        return (
+            self.db.query(EmailNotificationHistory)
+            .filter(EmailNotificationHistory.ticket_id == ticket_id)
+            .filter(EmailNotificationHistory.notification_type == notification_type)
+            .filter(EmailNotificationHistory.created_at >= cutoff)
             .all()
         )

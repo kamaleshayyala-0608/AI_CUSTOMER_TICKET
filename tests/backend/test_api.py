@@ -20,7 +20,7 @@ from app.models import (
     Role, User, Customer, Agent, TicketCategory, TicketPriority,
     TicketStatus, Ticket, SLARule, SLARecord, KnowledgeDocument,
     AIConversation, AIMessage, TicketComment, TicketAttachment, Notification,
-    TicketAssignment, TicketStatusHistory,
+    TicketAssignment, TicketStatusHistory, EmailNotificationHistory,
 )
 from app.services.auth_service import hash_password
 import sqlalchemy as sa
@@ -47,6 +47,7 @@ TABLES = [
     TicketComment.__table__, TicketAttachment.__table__, Notification.__table__,
     TicketAssignment.__table__, TicketStatusHistory.__table__,
     KnowledgeDocument.__table__, AIConversation.__table__,
+    EmailNotificationHistory.__table__,
 ]
 
 
@@ -110,7 +111,7 @@ def seed(db: Session):
         db.add(agent_row); db.commit(); db.refresh(agent_row)
 
     statuses = {}
-    for name in ["NEW", "IN_PROGRESS", "RESOLVED", "REOPENED"]:
+    for name in ["NEW", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "REOPENED"]:
         s = db.query(TicketStatus).filter(TicketStatus.name == name).first()
         if not s:
             s = TicketStatus(id=uuid.uuid4(), name=name)
@@ -140,7 +141,7 @@ def seed(db: Session):
     if not ticket2:
         ticket2 = Ticket(
             id=uuid.uuid4(), ticket_number="CS-100002", customer_id=customer_row.id,
-            category_id=cat.id, priority_id=p.id, status_id=statuses["NEW"].id,
+            category_id=cat.id, priority_id=p.id, status_id=statuses["ASSIGNED"].id,
             assigned_agent_id=agent_row.id, subject="Assigned", description="d",
             created_at=now - timedelta(hours=5),
         )

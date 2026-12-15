@@ -42,6 +42,15 @@ class Settings(BaseSettings):
     POWERBI_DATASET_ID: str = ""
     POWERBI_REPORT_ID: str = ""
 
+    # Email/SMTP configuration
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_SENDER_EMAIL: str = ""
+    SMTP_SENDER_NAME: str = "Customer Support System"
+    SMTP_USE_TLS: bool = True
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

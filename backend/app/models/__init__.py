@@ -371,6 +371,26 @@ class Notification(Base):
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class EmailNotificationHistory(Base):
+    __tablename__ = "email_notification_history"
+
+    id: Mapped[uuid.UUID] = mapped_column(postgresql.UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ticket_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("tickets.id"), nullable=True, index=True)
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    recipient_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    notification_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    email_subject: Mapped[str] = mapped_column(String(500), nullable=False)
+    trigger_event: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    delivery_status: Mapped[str] = mapped_column(String(50), default="PENDING", nullable=False)
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reminder_interval: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(200), nullable=True, unique=True, index=True)
+
+    ticket: Mapped[Optional["Ticket"]] = relationship()
+    recipient_user: Mapped[Optional["User"]] = relationship()
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
 

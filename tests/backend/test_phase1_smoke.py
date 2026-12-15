@@ -14,7 +14,7 @@ from app.db.base import Base
 from app.models import (
     Role, User, Customer, Agent, Ticket, TicketCategory, TicketPriority,
     TicketStatus, SLARule, TicketAttachment, TicketComment, SLARecord,
-    Notification, TicketStatusHistory, TicketAssignment,
+    Notification, TicketStatusHistory, TicketAssignment, EmailNotificationHistory,
 )
 from app.services.auth_service import hash_password
 
@@ -47,7 +47,7 @@ def seed(db: Session):
         TicketCategory.__table__, TicketPriority.__table__, TicketStatus.__table__,
         SLARule.__table__, Ticket.__table__, TicketComment.__table__,
         TicketAttachment.__table__, SLARecord.__table__, Notification.__table__,
-        TicketStatusHistory.__table__, TicketAssignment.__table__,
+        TicketStatusHistory.__table__, TicketAssignment.__table__, EmailNotificationHistory.__table__,
     ]
     for t in tables:
         t.create(bind=engine)

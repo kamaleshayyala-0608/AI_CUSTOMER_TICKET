@@ -17,7 +17,7 @@ from app.models import (
     Role, User, Customer, Agent, Ticket, TicketCategory, TicketPriority,
     TicketStatus, TicketAttachment, TicketComment, TicketAssignment,
     TicketStatusHistory, Notification, AIConversation, AIMessage,
-    KnowledgeDocument, SLARule,
+    KnowledgeDocument, SLARule, EmailNotificationHistory,
 )
 from app.services.auth_service import hash_password
 from app.services.rag_service import RAGService
@@ -50,6 +50,7 @@ TABLES = [
     SLARule.__table__, Ticket.__table__, TicketAttachment.__table__, TicketComment.__table__,
     TicketAssignment.__table__, TicketStatusHistory.__table__,
     Notification.__table__, AIConversation.__table__, KnowledgeDocument.__table__,
+    EmailNotificationHistory.__table__,
 ]
 
 
@@ -116,7 +117,7 @@ def seed(db: Session):
         db.add(agent_row); db.commit(); db.refresh(agent_row)
 
     statuses = {}
-    for name in ["NEW", "IN_PROGRESS", "RESOLVED", "REOPENED"]:
+    for name in ["NEW", "ASSIGNED", "IN_PROGRESS", "RESOLVED", "REOPENED"]:
         s = db.query(TicketStatus).filter(TicketStatus.name == name).first()
         if not s:
             s = TicketStatus(id=uuid.uuid4(), name=name)
@@ -138,12 +139,13 @@ def seed(db: Session):
     if not ticket:
         ticket = Ticket(
             id=uuid.uuid4(), ticket_number="CS-100001", customer_id=customer_row.id,
-            category_id=c.id, priority_id=p.id, status_id=statuses["NEW"].id,
+            category_id=c.id, priority_id=p.id, status_id=statuses["ASSIGNED"].id,
             assigned_agent_id=agent_row.id, subject="Test", description="d",
         )
         db.add(ticket); db.commit(); db.refresh(ticket)
     else:
         ticket.assigned_agent_id = agent_row.id
+        ticket.status_id = statuses["ASSIGNED"].id
         db.commit()
     ticket_id = str(ticket.id)
 

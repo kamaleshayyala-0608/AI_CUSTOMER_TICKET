@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.services.ticket_service import TicketService
 from app.services.notification_service import NotificationService
 from app.services.webhook_service import WebhookService
+from app.services.status_transition_service import TicketStatusTransitionService, StatusTransitionError
 from app.services.file_service import validate_upload, save_upload
 from app.repositories.ticket import TicketRepository
 from app.repositories.customer import CustomerRepository
@@ -21,7 +22,7 @@ from app.repositories.ticket_related import (
     TicketCommentRepository, TicketAttachmentRepository,
     TicketAssignmentRepository, TicketStatusHistoryRepository,
 )
-from app.models import Ticket, TicketComment, TicketAttachment, TicketStatus, TicketAssignment, TicketStatusHistory, User, Customer, Agent, TicketCategory, TicketPriority, TicketPriority
+from app.models import Ticket, TicketComment, TicketAttachment, TicketStatus, TicketAssignment, TicketStatusHistory, User, Customer, Agent, TicketCategory, TicketPriority, SLARecord
 from app.schemas.tickets import (
     TicketCreate, TicketOut, TicketUpdate, TicketCommentCreate, TicketCommentOut,
     TicketAttachmentOut, TicketAssign, TicketStatusChange,
@@ -130,6 +131,28 @@ def ticket_lookups(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/{ticket_id}/allowed-statuses", response_model=list[dict])
+def get_allowed_statuses(ticket_id: str, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Get allowed next statuses for the current user on this ticket."""
+    repo = TicketRepository(db)
+    ticket = repo.get_by_id(uuid.UUID(ticket_id))
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+
+    # Check access
+    role_name = current_user.role.name if current_user.role else None
+    if role_name == "Customer":
+        customer = CustomerRepository(db).get_by_user_id(current_user.id)
+        if not customer or ticket.customer_id != customer.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your ticket")
+    elif role_name == "Agent":
+        _enforce_agent_ticket_scope(ticket, current_user)
+
+    transition_service = TicketStatusTransitionService(db)
+    allowed_statuses = transition_service.get_agent_allowed_statuses_for_dropdown(current_user, ticket)
+    return allowed_statuses
+
+
 @router.get("/{ticket_id}", response_model=TicketOut)
 def get_ticket(ticket_id: str, current_user=Depends(get_current_user), db: Session = Depends(get_db)):
     repo = TicketRepository(db)
@@ -154,6 +177,14 @@ def update_ticket(ticket_id: str, ticket_in: TicketUpdate, current_user=Depends(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
     _enforce_agent_ticket_scope(ticket, current_user)
     data = ticket_in.model_dump(exclude_unset=True)
+
+    # Validate status transition if status_id is being changed
+    if "status_id" in data:
+        transition_service = TicketStatusTransitionService(db)
+        is_allowed, error_msg = transition_service.validate_transition(current_user, ticket, uuid.UUID(data["status_id"]))
+        if not is_allowed:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=error_msg)
+
     old_priority_id = ticket.priority_id
     old_priority = db.query(TicketPriority).filter(TicketPriority.id == old_priority_id).first() if old_priority_id else None
     for field, value in data.items():
@@ -210,6 +241,13 @@ def change_status(ticket_id: str, change: TicketStatusChange, current_user=Depen
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
     _enforce_agent_ticket_scope(ticket, current_user)
+
+    # Validate status transition using centralized service
+    transition_service = TicketStatusTransitionService(db)
+    is_allowed, error_msg = transition_service.validate_transition(current_user, ticket, uuid.UUID(change.status_id))
+    if not is_allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=error_msg)
+
     from_status_id = ticket.status_id
     from_status = db.query(TicketStatus).filter(TicketStatus.id == from_status_id).first() if from_status_id else None
     ticket.status_id = uuid.UUID(change.status_id)
@@ -322,3 +360,65 @@ def upload_attachment(ticket_id: str, file: UploadFile = File(...), current_user
         file_path=stored_path, mime_type=file.content_type, file_size=file.size
     )
     return TicketAttachmentRepository(db).create(att)
+
+
+@router.get("/sla/approaching", dependencies=[Depends(require_role(["Manager", "Administrator"]))])
+def get_sla_approaching_tickets(
+    hours: int = 24,
+    page: int = 1,
+    page_size: int = 20,
+    db: Session = Depends(get_db),
+):
+    """Get tickets with SLA deadlines approaching within specified hours (Manager/Admin)."""
+    from app.services.sla_monitoring_service import SLAMonitoringService
+    service = SLAMonitoringService(db)
+    tickets = service.get_sla_approaching_tickets(hours=hours)
+    
+    # Paginate
+    total = len(tickets)
+    start = (page - 1) * page_size
+    end = start + page_size
+    paginated = tickets[start:end]
+    
+    return {
+        "items": paginated,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size,
+    }
+
+
+@router.get("/sla/breached", dependencies=[Depends(require_role(["Manager", "Administrator"]))])
+def get_sla_breached_tickets(
+    page: int = 1,
+    page_size: int = 20,
+    db: Session = Depends(get_db),
+):
+    """Get tickets with breached SLA (Manager/Admin)."""
+    from app.services.sla_monitoring_service import SLAMonitoringService
+    service = SLAMonitoringService(db)
+    tickets = service.get_sla_breached_tickets()
+    
+    # Paginate
+    total = len(tickets)
+    start = (page - 1) * page_size
+    end = start + page_size
+    paginated = tickets[start:end]
+    
+    return {
+        "items": paginated,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size,
+    }
+
+
+@router.post("/sla/check", dependencies=[Depends(require_role(["Manager", "Administrator"]))])
+def trigger_sla_check(db: Session = Depends(get_db)):
+    """Manually trigger SLA deadline check (Manager/Admin)."""
+    from app.services.sla_monitoring_service import SLAMonitoringService
+    service = SLAMonitoringService(db)
+    results = service.check_sla_deadlines()
+    return {"message": "SLA check completed", "results": results}
