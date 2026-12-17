@@ -133,6 +133,16 @@ class TicketAttachmentOut(BaseModel):
         from_attributes = True
 
 
+class AgentOut(BaseModel):
+    id: uuid.UUID
+    name: Optional[str] = None
+    email: Optional[str] = None
+    is_available: Optional[bool] = None
+
+    class Config:
+        from_attributes = True
+
+
 class TicketOut(TicketBase):
     id: uuid.UUID
     ticket_number: str
@@ -149,6 +159,7 @@ class TicketOut(TicketBase):
     resolved_at: Optional[datetime] = None
     closed_at: Optional[datetime] = None
     status: Optional[TicketStatusOut] = None
+    assigned_agent: Optional[AgentOut] = None
     source: str
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

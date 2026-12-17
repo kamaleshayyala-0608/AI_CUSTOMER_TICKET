@@ -66,6 +66,7 @@ def list_tickets(
     priority: str = None,
     category: str = None,
     agent: str = None,
+    assigned_agent_id: str = None,
     customer: str = None,
     sla_state: str = None,
     search: str = None,
@@ -97,6 +98,20 @@ def list_tickets(
         if c:
             customer_id = c.id
 
+    # Handle assigned_agent_id filter: 'null' = unassigned, 'not_null' = assigned, else UUID.
+    resolved_assigned_agent_id = None
+    assigned_agent_is_null = False
+    assigned_agent_is_not_null = False
+    if assigned_agent_id == 'null':
+        assigned_agent_is_null = True
+    elif assigned_agent_id == 'not_null':
+        assigned_agent_is_not_null = True
+    else:
+        try:
+            resolved_assigned_agent_id = uuid.UUID(assigned_agent_id) if assigned_agent_id else None
+        except (ValueError, AttributeError):
+            resolved_assigned_agent_id = None
+
     items, total = repo.get_all(
         skip=(page - 1) * page_size,
         limit=page_size,
@@ -108,6 +123,9 @@ def list_tickets(
         agent=agent,
         sla_state=sla_state,
         search=search,
+        assigned_agent_filter_id=resolved_assigned_agent_id,
+        assigned_agent_is_null=assigned_agent_is_null,
+        assigned_agent_is_not_null=assigned_agent_is_not_null,
     )
     items_out = [TicketOut.model_validate(item) for item in items]
     return {
@@ -194,7 +212,9 @@ def update_ticket(ticket_id: str, ticket_in: TicketUpdate, current_user=Depends(
     if "priority_id" in data and old_priority and new_priority and old_priority.name != new_priority.name:
         customer = CustomerRepository(db).get_by_id(ticket.customer_id)
         if customer:
-            NotificationService(db).notify_ticket_priority_changed(ticket, customer, old_priority.name, new_priority.name)
+            NotificationService(db).notify_ticket_priority_changed(
+                ticket, customer, old_priority.name, new_priority.name, exclude_user_id=current_user.id
+            )
     return ticket
 
 
@@ -205,6 +225,8 @@ def assign_ticket(ticket_id: str, assign: TicketAssign, current_user=Depends(get
     ticket = repo.get_by_id(uuid.UUID(ticket_id))
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+    previous_agent_id = ticket.assigned_agent_id
+    previous_agent = db.query(Agent).filter(Agent.id == previous_agent_id).first() if previous_agent_id else None
     ticket.assigned_agent_id = uuid.UUID(assign.agent_id)
     # Move ticket to ASSIGNED status if it is currently unassigned/NEW.
     assigned_status = db.query(TicketStatus).filter(TicketStatus.name == "ASSIGNED").first()
@@ -228,7 +250,16 @@ def assign_ticket(ticket_id: str, assign: TicketAssign, current_user=Depends(get
     agent = db.query(Agent).filter(Agent.id == uuid.UUID(assign.agent_id)).first()
     customer = CustomerRepository(db).get_by_id(ticket.customer_id)
     if customer and agent:
-        NotificationService(db).notify_ticket_assigned(ticket, agent, customer)
+        if previous_agent and previous_agent.id != agent.id:
+            NotificationService(db).notify_ticket_reassigned(
+                ticket,
+                agent,
+                previous_agent=previous_agent,
+                customer=customer,
+                assigned_by_name=current_user.full_name,
+            )
+        else:
+            NotificationService(db).notify_ticket_assigned(ticket, agent, customer)
         WebhookService(background_tasks).ticket_assigned(ticket, agent, customer, assigned_by_id=current_user.id)
     return {"message": "Ticket assigned"}
 
@@ -268,7 +299,9 @@ def change_status(ticket_id: str, change: TicketStatusChange, current_user=Depen
     new_status_name = s.name if s else None
     old_status_name = from_status.name if from_status else None
     if customer:
-        NotificationService(db).notify_ticket_status_changed(ticket, customer, old_status_name, new_status_name)
+        NotificationService(db).notify_ticket_status_changed(
+            ticket, customer, old_status_name, new_status_name, exclude_user_id=current_user.id
+        )
         if s and s.name.upper() == "RESOLVED":
             NotificationService(db).notify_ticket_resolved(ticket, customer)
             NotificationService(db).request_feedback(ticket, customer)
@@ -312,6 +345,12 @@ def add_comment(ticket_id: str, comment: TicketCommentCreate, current_user=Depen
         agent = db.query(Agent).filter(Agent.user_id == current_user.id).first()
         if ticket_customer and agent:
             NotificationService(db).notify_agent_response(ticket, ticket_customer, agent)
+    # Notify the assigned agent when a customer adds a public reply.
+    if current_user.role and current_user.role.name == "Customer" and not comment.is_internal:
+        ticket_customer = CustomerRepository(db).get_by_id(ticket.customer_id)
+        agent = db.query(Agent).filter(Agent.id == ticket.assigned_agent_id).first()
+        if ticket_customer and agent:
+            NotificationService(db).notify_customer_comment(ticket, ticket_customer, agent)
     return created
 
 

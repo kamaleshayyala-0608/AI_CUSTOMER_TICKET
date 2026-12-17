@@ -1,16 +1,25 @@
-import uuid
-from datetime import datetime, timezone, timedelta
-from typing import Optional, List
 import logging
+import uuid
+from typing import List, Optional
 
-from app.repositories.ai import (
-    AIConversationRepository, AIMessageRepository, AIFeedbackRepository, NotificationRepository,
-    EmailNotificationHistoryRepository,
-)
-from app.models import AIConversation, AIMessage, AIFeedback, Notification, EmailNotificationHistory
-from app.services.ai_service import AIService
-from app.services.email_service import email_service
+from sqlalchemy.exc import IntegrityError
+
 from app.core.config import settings
+from app.models import (
+    Agent,
+    Customer,
+    EmailNotificationHistory,
+    Notification,
+    Role,
+    User,
+)
+from app.repositories.ai import (
+    EmailNotificationHistoryRepository,
+    NotificationRepository,
+)
+from app.schemas.notifications import NotificationOut
+from app.services.email_service import email_service
+from app.services.websocket_manager import notification_manager
 
 logger = logging.getLogger("css.notification")
 
@@ -20,6 +29,58 @@ class NotificationService:
         self.db = db
         self.notification_repo = NotificationRepository(db)
         self.email_history_repo = EmailNotificationHistoryRepository(db)
+
+    def _recipient_ids(self, user_id: Optional[uuid.UUID] = None, customer_id: Optional[uuid.UUID] = None) -> List[uuid.UUID]:
+        recipient_ids: List[uuid.UUID] = []
+        if user_id:
+            recipient_ids.append(user_id)
+        if customer_id:
+            customer = self.db.query(Customer).filter(Customer.id == customer_id).first()
+            if customer and customer.user_id and customer.user_id not in recipient_ids:
+                recipient_ids.append(customer.user_id)
+        return recipient_ids
+
+    def _publish(self, notification: Notification) -> None:
+        recipient_ids = self._recipient_ids(notification.user_id, notification.customer_id)
+        if not recipient_ids:
+            return
+        payload = NotificationOut.model_validate(notification).model_dump(mode="json")
+        for recipient_id in recipient_ids:
+            notification_manager.publish(recipient_id, {"type": "notification", "notification": payload})
+
+    def _notify(
+        self,
+        ticket,
+        notification_type: str,
+        title: str,
+        content: str,
+        user_id: Optional[uuid.UUID] = None,
+        customer_id: Optional[uuid.UUID] = None,
+        reminder_interval: Optional[str] = None,
+    ) -> Optional[Notification]:
+        recipient_id = user_id or customer_id
+        if not recipient_id:
+            return None
+        dedup_key = f"{ticket.id}|{notification_type}|{recipient_id}|{reminder_interval or ''}"
+        return self.create(
+            user_id=user_id,
+            customer_id=customer_id,
+            ticket_id=ticket.id,
+            type=notification_type,
+            title=title,
+            content=content,
+            dedup_key=dedup_key,
+        )
+
+    def _manager_user_ids(self) -> List[uuid.UUID]:
+        return [
+            manager.id
+            for manager in self.db.query(User)
+            .join(User.role)
+            .filter(Role.name.in_(["Manager", "Administrator"]))
+            .filter(User.is_active == True)
+            .all()
+        ]
 
     def _generate_idempotency_key(self, ticket_id: uuid.UUID, notification_type: str, reminder_interval: str = None) -> str:
         """Generate a unique key to prevent duplicate notifications."""
@@ -108,24 +169,67 @@ class NotificationService:
                 )
         return sent_count
 
-    def create(self, user_id=None, customer_id=None, type=None, title=None, content=None) -> Notification:
+    def create(
+        self,
+        user_id=None,
+        customer_id=None,
+        type=None,
+        title=None,
+        content=None,
+        ticket_id=None,
+        dedup_key: Optional[str] = None,
+    ) -> Notification:
+        if dedup_key:
+            existing = self.notification_repo.get_by_dedup_key(dedup_key)
+            if existing:
+                return existing
         n = Notification(
             id=uuid.uuid4(),
             user_id=user_id,
             customer_id=customer_id,
+            ticket_id=ticket_id,
             type=type,
             title=title,
             content=content,
+            dedup_key=dedup_key,
         )
-        return self.notification_repo.create(n)
+        try:
+            created = self.notification_repo.create(n)
+        except IntegrityError:
+            self.db.rollback()
+            if dedup_key:
+                existing = self.notification_repo.get_by_dedup_key(dedup_key)
+                if existing:
+                    return existing
+            raise
+        self._publish(created)
+        return created
 
     def notify_ticket_created(self, ticket, customer):
-        self.create(
+        self._notify(
+            ticket,
+            "ticket_created",
+            f"Ticket {ticket.ticket_number} created",
+            f"Your support ticket '{ticket.subject}' has been created.",
             customer_id=customer.id,
-            type="ticket_created",
-            title=f"Ticket {ticket.ticket_number} created",
-            content=f"Your support ticket '{ticket.subject}' has been created.",
         )
+        managers = (
+            self.db.query(User)
+            .join(User.role)
+            .filter(Role.name.in_(["Manager", "Administrator"]))
+            .filter(User.is_active == True)
+            .all()
+        )
+        for manager in managers:
+            if manager.id == customer.user_id:
+                continue
+            self._notify(
+                ticket,
+                "ticket_created",
+                f"Ticket {ticket.ticket_number} created",
+                f"A new support ticket '{ticket.subject}' was created by {customer.name}.",
+                user_id=manager.id,
+            )
         # Send email to managers
         self._send_ticket_created_email(ticket, customer)
 
@@ -165,18 +269,21 @@ class NotificationService:
 
     def notify_ticket_assigned(self, ticket, agent, customer, assigned_by_name: str = None):
         # notify agent via in-app notification
-        self.create(
-            user_id=agent.user_id,
-            type="ticket_assigned",
-            title=f"Ticket {ticket.ticket_number} assigned",
-            content=f"You have been assigned to ticket '{ticket.subject}'.",
-        )
+        if agent.user_id:
+            self._notify(
+                ticket,
+                "ticket_assigned",
+                f"Ticket {ticket.ticket_number} assigned",
+                f"You have been assigned to ticket '{ticket.subject}' by {assigned_by_name or 'a manager'}.",
+                user_id=agent.user_id,
+            )
         # notify customer
-        self.create(
+        self._notify(
+            ticket,
+            "ticket_assigned",
+            f"Ticket {ticket.ticket_number} assigned",
+            f"Your ticket '{ticket.subject}' has been assigned to {agent.name}.",
             customer_id=customer.id,
-            type="ticket_assigned",
-            title=f"Ticket {ticket.ticket_number} assigned",
-            content=f"Your ticket '{ticket.subject}' has been assigned to {agent.name}.",
         )
         # Send email to agent
         self._send_ticket_assigned_email(ticket, agent, customer, assigned_by_name)
@@ -203,9 +310,42 @@ class NotificationService:
             recipient_user_ids=[agent.user_id],
         )
 
-    def notify_ticket_reassigned(self, ticket, new_agent, previous_agent_name: str = None):
-        """Notify newly assigned agent about reassignment."""
-        if not new_agent.user or not new_agent.user.email:
+    def notify_ticket_reassigned(
+        self,
+        ticket,
+        new_agent,
+        previous_agent=None,
+        customer=None,
+        previous_agent_name: str = None,
+        assigned_by_name: str = None,
+    ):
+        """Notify the new agent, customer, and previous agent about a reassignment."""
+        if new_agent and new_agent.user_id:
+            self._notify(
+                ticket,
+                "ticket_reassigned",
+                f"Ticket {ticket.ticket_number} reassigned",
+                f"You have been reassigned to ticket '{ticket.subject}' by {assigned_by_name or 'a manager'}.",
+                user_id=new_agent.user_id,
+            )
+        if customer:
+            self._notify(
+                ticket,
+                "ticket_reassigned",
+                f"Ticket {ticket.ticket_number} reassigned",
+                f"Your ticket '{ticket.subject}' has been reassigned to {new_agent.name if new_agent else 'another agent'}.",
+                customer_id=customer.id,
+            )
+        if previous_agent and previous_agent.user_id:
+            if not new_agent or previous_agent.user_id != new_agent.user_id:
+                self._notify(
+                    ticket,
+                    "ticket_reassigned",
+                    f"Ticket {ticket.ticket_number} reassigned",
+                    f"Ticket '{ticket.subject}' has been reassigned away from you.",
+                    user_id=previous_agent.user_id,
+                )
+        if not new_agent or not new_agent.user or not new_agent.user.email:
             return
 
         base_url = settings.FRONTEND_URL or settings.BACKEND_URL
@@ -227,22 +367,48 @@ class NotificationService:
         )
 
     def notify_sla_at_risk(self, ticket, agent=None):
-        self.create(
-            user_id=agent.user_id if agent and agent.user_id else None,
-            type="sla_at_risk",
-            title=f"SLA at risk: {ticket.ticket_number}",
-            content=f"Ticket '{ticket.subject}' is approaching its SLA deadline.",
-        )
+        if agent and agent.user_id:
+            self._notify(
+                ticket,
+                "sla_at_risk",
+                f"SLA at risk: {ticket.ticket_number}",
+                f"Ticket '{ticket.subject}' is approaching its SLA deadline.",
+                user_id=agent.user_id,
+            )
+        for manager_id in self._manager_user_ids():
+            if agent and manager_id == agent.user_id:
+                continue
+            self._notify(
+                ticket,
+                "sla_at_risk",
+                f"SLA at risk: {ticket.ticket_number}",
+                f"Ticket '{ticket.subject}' is approaching its SLA deadline.",
+                user_id=manager_id,
+            )
 
     def notify_sla_approaching(self, ticket, agent, interval_hours: int, manager_user_ids: List[uuid.UUID] = None):
         """Send SLA approaching reminder at specific interval (24h, 4h, 1h)."""
         # In-app notification for agent
+        notification_type = f"sla_approaching_{interval_hours}h"
         if agent and agent.user_id:
-            self.create(
+            self._notify(
+                ticket,
+                notification_type,
+                f"SLA approaching ({interval_hours}h): {ticket.ticket_number}",
+                f"Ticket '{ticket.subject}' SLA deadline is approaching in {interval_hours} hour(s).",
                 user_id=agent.user_id,
-                type=f"sla_approaching_{interval_hours}h",
-                title=f"SLA approaching ({interval_hours}h): {ticket.ticket_number}",
-                content=f"Ticket '{ticket.subject}' SLA deadline is approaching in {interval_hours} hour(s).",
+                reminder_interval=f"{interval_hours}h",
+            )
+        for manager_id in manager_user_ids or []:
+            if agent and manager_id == agent.user_id:
+                continue
+            self._notify(
+                ticket,
+                notification_type,
+                f"SLA approaching ({interval_hours}h): {ticket.ticket_number}",
+                f"Ticket '{ticket.subject}' SLA deadline is approaching in {interval_hours} hour(s).",
+                user_id=manager_id,
+                reminder_interval=f"{interval_hours}h",
             )
 
         # Email notifications
@@ -282,18 +448,21 @@ class NotificationService:
         )
 
     def notify_sla_breached(self, ticket, agent=None, manager_user_id=None):
-        self.create(
-            user_id=agent.user_id if agent and agent.user_id else None,
-            type="sla_breached",
-            title=f"SLA breached: {ticket.ticket_number}",
-            content=f"Ticket '{ticket.subject}' has breached its SLA deadline.",
-        )
+        if agent and agent.user_id:
+            self._notify(
+                ticket,
+                "sla_breached",
+                f"SLA breached: {ticket.ticket_number}",
+                f"Ticket '{ticket.subject}' has breached its SLA deadline.",
+                user_id=agent.user_id,
+            )
         if manager_user_id:
-            self.create(
+            self._notify(
+                ticket,
+                "sla_breached",
+                f"SLA breached (escalation): {ticket.ticket_number}",
+                f"Ticket '{ticket.subject}' has breached SLA and requires escalation.",
                 user_id=manager_user_id,
-                type="sla_breached",
-                title=f"SLA breached (escalation): {ticket.ticket_number}",
-                content=f"Ticket '{ticket.subject}' has breached SLA and requires escalation.",
             )
 
         # Send breach emails
@@ -334,41 +503,101 @@ class NotificationService:
         )
 
     def notify_ticket_resolved(self, ticket, customer):
-        self.create(
+        self._notify(
+            ticket,
+            "ticket_resolved",
+            f"Ticket {ticket.ticket_number} resolved",
+            f"Your ticket '{ticket.subject}' has been marked resolved. Please provide feedback.",
             customer_id=customer.id,
-            type="ticket_resolved",
-            title=f"Ticket {ticket.ticket_number} resolved",
-            content=f"Your ticket '{ticket.subject}' has been marked resolved. Please provide feedback.",
         )
 
     def request_feedback(self, ticket, customer):
-        self.create(
+        self._notify(
+            ticket,
+            "feedback_request",
+            f"Feedback for {ticket.ticket_number}",
+            f"Was your issue with ticket '{ticket.subject}' resolved?",
             customer_id=customer.id,
-            type="feedback_request",
-            title=f"Feedback for {ticket.ticket_number}",
-            content=f"Was your issue with ticket '{ticket.subject}' resolved?",
         )
 
-    def notify_ticket_status_changed(self, ticket, customer, old_status_name=None, new_status_name=None):
-        self.create(
+    def notify_ticket_status_changed(
+        self,
+        ticket,
+        customer,
+        old_status_name=None,
+        new_status_name=None,
+        exclude_user_id: Optional[uuid.UUID] = None,
+    ):
+        self._notify(
+            ticket,
+            "ticket_status_changed",
+            f"Ticket {ticket.ticket_number} status updated",
+            f"Your ticket '{ticket.subject}' status changed from {old_status_name or 'unknown'} to {new_status_name or 'unknown'}.",
             customer_id=customer.id,
-            type="ticket_status_changed",
-            title=f"Ticket {ticket.ticket_number} status updated",
-            content=f"Your ticket '{ticket.subject}' status changed from {old_status_name or 'unknown'} to {new_status_name or 'unknown'}.",
         )
+        agent = self.db.query(Agent).filter(Agent.id == ticket.assigned_agent_id).first()
+        if agent and agent.user_id and agent.user_id != exclude_user_id:
+            self._notify(
+                ticket,
+                "ticket_status_changed",
+                f"Ticket {ticket.ticket_number} status updated",
+                f"Ticket '{ticket.subject}' status changed from {old_status_name or 'unknown'} to {new_status_name or 'unknown'}.",
+                user_id=agent.user_id,
+            )
 
-    def notify_ticket_priority_changed(self, ticket, customer, old_priority_name=None, new_priority_name=None):
-        self.create(
+    def notify_ticket_priority_changed(
+        self,
+        ticket,
+        customer,
+        old_priority_name=None,
+        new_priority_name=None,
+        exclude_user_id: Optional[uuid.UUID] = None,
+    ):
+        self._notify(
+            ticket,
+            "ticket_priority_changed",
+            f"Ticket {ticket.ticket_number} priority updated",
+            f"Your ticket '{ticket.subject}' priority changed from {old_priority_name or 'unknown'} to {new_priority_name or 'unknown'}.",
             customer_id=customer.id,
-            type="ticket_priority_changed",
-            title=f"Ticket {ticket.ticket_number} priority updated",
-            content=f"Your ticket '{ticket.subject}' priority changed from {old_priority_name or 'unknown'} to {new_priority_name or 'unknown'}.",
         )
+        agent = self.db.query(Agent).filter(Agent.id == ticket.assigned_agent_id).first()
+        if agent and agent.user_id and agent.user_id != exclude_user_id:
+            self._notify(
+                ticket,
+                "ticket_priority_changed",
+                f"Ticket {ticket.ticket_number} priority updated",
+                f"Ticket '{ticket.subject}' priority changed from {old_priority_name or 'unknown'} to {new_priority_name or 'unknown'}.",
+                user_id=agent.user_id,
+            )
 
     def notify_agent_response(self, ticket, customer, agent):
-        self.create(
+        self._notify(
+            ticket,
+            "agent_response",
+            f"New reply on ticket {ticket.ticket_number}",
+            f"{agent.name} has replied to your ticket '{ticket.subject}'.",
             customer_id=customer.id,
-            type="agent_response",
-            title=f"New reply on ticket {ticket.ticket_number}",
-            content=f"{agent.name} has replied to your ticket '{ticket.subject}'.",
         )
+        assigned_agent = self.db.query(Agent).filter(Agent.id == ticket.assigned_agent_id).first()
+        if (
+            assigned_agent
+            and assigned_agent.user_id
+            and assigned_agent.user_id != agent.user_id
+        ):
+            self._notify(
+                ticket,
+                "agent_response",
+                f"New reply on ticket {ticket.ticket_number}",
+                f"{agent.name} has replied to ticket '{ticket.subject}'.",
+                user_id=assigned_agent.user_id,
+            )
+
+    def notify_customer_comment(self, ticket, customer, agent):
+        if agent and agent.user_id:
+            self._notify(
+                ticket,
+                "customer_comment",
+                f"New customer reply on ticket {ticket.ticket_number}",
+                f"{customer.name} replied to ticket '{ticket.subject}'.",
+                user_id=agent.user_id,
+            )

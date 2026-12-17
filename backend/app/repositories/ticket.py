@@ -37,6 +37,9 @@ class TicketRepository:
         category: Optional[str] = None,
         agent: Optional[str] = None,
         assigned_agent_id: Optional[UUID] = None,
+        assigned_agent_filter_id: Optional[UUID] = None,
+        assigned_agent_is_null: bool = False,
+        assigned_agent_is_not_null: bool = False,
         sla_state: Optional[str] = None,
         search: Optional[str] = None,
         date_from=None,
@@ -53,6 +56,12 @@ class TicketRepository:
             query = query.filter(Ticket.customer_id == customer_id)
         if assigned_agent_id:
             query = query.filter(Ticket.assigned_agent_id == assigned_agent_id)
+        if assigned_agent_filter_id:
+            query = query.filter(Ticket.assigned_agent_id == assigned_agent_filter_id)
+        if assigned_agent_is_null:
+            query = query.filter(Ticket.assigned_agent_id.is_(None))
+        if assigned_agent_is_not_null:
+            query = query.filter(Ticket.assigned_agent_id.isnot(None))
         if status:
             query = query.join(TicketStatus).filter(TicketStatus.name == status)
         if priority:

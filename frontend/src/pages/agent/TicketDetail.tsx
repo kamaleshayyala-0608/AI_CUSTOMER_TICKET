@@ -106,7 +106,7 @@ export default function AgentTicketDetail() {
         </div>
         <div className="space-y-3">
           <h2 className="font-semibold text-gray-900">Change Status</h2>
-          {['NEW', 'ASSIGNED', 'IN_PROGRESS', 'PENDING', 'RESOLVED', 'CLOSED'].map((s) => (
+          {['IN_PROGRESS', 'PENDING', 'RESOLVED', 'CLOSED'].map((s) => (
             <Button key={s} size="sm" variant="outline" className="w-full" onClick={() => changeStatus(statusIdByName[s] || '')}>{s}</Button>
           ))}
         </div>

@@ -1,5 +1,6 @@
 from typing import Optional, List
 from uuid import UUID
+from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
 from app.models import (
     AIConversation, AIMessage, AIFeedback, Notification,
@@ -76,24 +77,79 @@ class NotificationRepository:
         self.db.refresh(notification)
         return notification
 
-    def get_for_user(self, user_id: UUID, skip: int = 0, limit: int = 50) -> List[Notification]:
+    def _scope(self, user_id: UUID, customer_ids: Optional[List[UUID]] = None):
+        conditions = [Notification.user_id == user_id]
+        if customer_ids:
+            conditions.append(Notification.customer_id.in_(customer_ids))
+        return self.db.query(Notification).filter(or_(*conditions))
+
+    def get_for_user(
+        self,
+        user_id: UUID,
+        customer_ids: Optional[List[UUID]] = None,
+        skip: int = 0,
+        limit: int = 50,
+    ) -> List[Notification]:
         return (
-            self.db.query(Notification)
-            .filter(Notification.user_id == user_id)
+            self._scope(user_id, customer_ids)
             .order_by(Notification.created_at.desc())
             .offset(skip)
             .limit(limit)
             .all()
         )
 
-    def mark_read(self, notification_ids: List[UUID]) -> int:
+    def get_unread_count(self, user_id: UUID, customer_ids: Optional[List[UUID]] = None) -> int:
+        return (
+            self._scope(user_id, customer_ids)
+            .filter(Notification.is_read == False)
+            .count()
+        )
+
+    def mark_read(
+        self,
+        notification_ids: List[UUID],
+        user_id: UUID,
+        customer_ids: Optional[List[UUID]] = None,
+    ) -> int:
+        if not notification_ids:
+            return 0
         count = (
-            self.db.query(Notification)
-            .filter(Notification.id.in_(notification_ids))
-            .update({Notification.is_read: True}, synchronize_session=False)
+            self._scope(user_id, customer_ids)
+            .filter(Notification.id.in_(notification_ids), Notification.is_read == False)
+            .update(
+                {Notification.is_read: True, Notification.read_at: func.now()},
+                synchronize_session=False,
+            )
         )
         self.db.commit()
         return count
+
+    def mark_all_read(self, user_id: UUID, customer_ids: Optional[List[UUID]] = None) -> int:
+        count = (
+            self._scope(user_id, customer_ids)
+            .filter(Notification.is_read == False)
+            .update(
+                {Notification.is_read: True, Notification.read_at: func.now()},
+                synchronize_session=False,
+            )
+        )
+        self.db.commit()
+        return count
+
+    def get_one_for_user(
+        self,
+        notification_id: UUID,
+        user_id: UUID,
+        customer_ids: Optional[List[UUID]] = None,
+    ) -> Optional[Notification]:
+        return (
+            self._scope(user_id, customer_ids)
+            .filter(Notification.id == notification_id)
+            .first()
+        )
+
+    def get_by_dedup_key(self, dedup_key: str) -> Optional[Notification]:
+        return self.db.query(Notification).filter(Notification.dedup_key == dedup_key).first()
 
 
 class AuditLogRepository:

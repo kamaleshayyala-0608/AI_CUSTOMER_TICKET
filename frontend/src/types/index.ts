@@ -162,7 +162,9 @@ export interface Notification {
   type: string;
   title: string;
   content?: string;
+  ticket_id?: string;
   is_read: boolean;
+  read_at?: string;
   created_at?: string;
 }
 

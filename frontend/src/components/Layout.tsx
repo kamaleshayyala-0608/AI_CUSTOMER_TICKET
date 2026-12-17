@@ -2,6 +2,7 @@ import { User as UserIcon, Shield, Ticket, Users, BarChart3, FileText, Bell, Log
 import { useAuth } from '@/contexts/AuthContext';
 import { Link, useLocation } from 'react-router-dom';
 import { useState } from 'react';
+import { NotificationBell } from '@/components/NotificationBell';
 
 const navItems: Record<string, { label: string; href: string; icon: any }[]> = {
   Customer: [
@@ -95,6 +96,7 @@ export function Navbar() {
           </span>
         </div>
         <div className="flex items-center gap-3">
+          <NotificationBell />
           <span className="hidden sm:block text-sm text-gray-600">{user?.full_name || user?.email}</span>
         </div>
       </div>

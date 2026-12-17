@@ -25,6 +25,8 @@ export const adminService = {
   listRoles: () => api.get('/users/roles/'),
   createRole: (data: any) => api.post('/users/roles/', data),
   createUser: (data: any) => api.post('/users/', data),
+  updateUser: (id: string, data: any) => api.patch(`/users/${id}`, data),
+  deleteUser: (id: string) => api.delete(`/users/${id}`),
   auditLogs: (params: any) => api.get('/admin/audit-logs', { params }),
   createAuditLog: (data: any) => api.post('/admin/audit-logs', data),
 };
